@@ -2,13 +2,16 @@ package com.aicouncil.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -26,21 +29,26 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Отдельный экран «Агент»: задача -> цикл инструментов -> ответ, лента шагов, подтверждение
- * опасных действий и подключение MCP-сервера. Не трогает MainActivity.
+ * опасных действий, веб-поиск и подключение MCP-сервера. Не трогает MainActivity.
  *
- * Ключ API и токен MCP держатся только в памяти экрана и не сохраняются. Сохраняются
- * только адрес API, модель и адрес MCP. Интеграция с зашифрованными слотами MainActivity — следующий шаг.
+ * Секреты (ключи API, токен MCP) по умолчанию держатся только в памяти. Если включена
+ * опция «Запомнить», они шифруются Android Keystore (CouncilCrypto); если шифрование
+ * не сработало, секрет не сохраняется вообще (в отличие от CouncilCrypto.encrypt, который
+ * при ошибке возвращает исходный текст).
  */
 public class AgentActivity extends Activity {
     private static final int BG = 0xFF14181C, SURFACE = 0xFF1E2327, TEXT = 0xFFEAF0F2, MUTED = 0xFF9AA7AD, ACCENT = 0xFF4FD1A5;
     private static final String PREFS = "agent_prefs";
+    private static final String ENC = "enc:";
 
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final ToolRegistry registry = new ToolRegistry();
+    private WebSearchService webSearch;
     private AgentLoopEngine engine;
     private volatile boolean cancelled;
 
-    private EditText endpointEt, modelEt, keyEt, mcpUrlEt, mcpTokenEt, taskEt;
+    private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, taskEt;
+    private CheckBox rememberCb;
     private TextView statusTv, logTv, answerTv;
     private Button runBtn, stopBtn, mcpBtn;
     private ScrollView scroll;
@@ -49,12 +57,18 @@ public class AgentActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         registry.register(BuiltinTools.calculator());
+        webSearch = new WebSearchService(pool, new WebSearchClient(), new WebPageFetchClient());
         engine = new AgentLoopEngine(new AgentChatClient(), registry);
         buildUi();
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         endpointEt.setText(prefs.getString("endpoint", "https://api.openai.com/v1"));
         modelEt.setText(prefs.getString("model", ""));
         mcpUrlEt.setText(prefs.getString("mcp_url", ""));
+        keyEt.setText(loadSecret(prefs, "s_api"));
+        braveEt.setText(loadSecret(prefs, "s_brave"));
+        tavilyEt.setText(loadSecret(prefs, "s_tavily"));
+        mcpTokenEt.setText(loadSecret(prefs, "s_mcp"));
+        rememberCb.setChecked(prefs.getBoolean("remember", false));
         updateStatus();
     }
 
@@ -67,7 +81,7 @@ public class AgentActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         scroll.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-            @Override public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets insets) {
+            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
                 root.setPadding(pad, pad + insets.getSystemWindowInsetTop(), pad, pad + insets.getSystemWindowInsetBottom());
                 return insets;
             }
@@ -80,20 +94,31 @@ public class AgentActivity extends Activity {
         root.addView(label("Модель (OpenAI-совместимый API, нужен tool calling)", 13, MUTED));
         endpointEt = field("https://api.openai.com/v1", false, false);
         modelEt = field("Имя модели", false, false);
-        keyEt = field("API-ключ (только в памяти, не сохраняется)", true, false);
+        keyEt = field("API-ключ (необязательно для локальных моделей)", true, false);
         root.addView(endpointEt);
         root.addView(modelEt);
         root.addView(keyEt);
 
+        root.addView(label("Веб-поиск: Wikipedia и DuckDuckGo работают без ключей; ключи улучшают результаты", 13, MUTED));
+        braveEt = field("Brave Search API-ключ (необязательно)", true, false);
+        tavilyEt = field("Tavily API-ключ (необязательно)", true, false);
+        root.addView(braveEt);
+        root.addView(tavilyEt);
+
         root.addView(label("MCP-коннектор (необязательно)", 13, MUTED));
         mcpUrlEt = field("https://…/mcp", false, false);
-        mcpTokenEt = field("Токен доступа (не сохраняется)", true, false);
+        mcpTokenEt = field("Токен доступа MCP", true, false);
         mcpBtn = button("Подключить MCP", new View.OnClickListener() {
             @Override public void onClick(View v) { connectMcp(); }
         });
         root.addView(mcpUrlEt);
         root.addView(mcpTokenEt);
         root.addView(mcpBtn);
+
+        rememberCb = new CheckBox(this);
+        rememberCb.setText("Запомнить ключи на устройстве (шифруются Android Keystore)");
+        rememberCb.setTextColor(MUTED);
+        root.addView(rememberCb);
 
         root.addView(label("Задача", 13, MUTED));
         taskEt = field("Что нужно сделать?", false, true);
@@ -135,9 +160,12 @@ public class AgentActivity extends Activity {
             Toast.makeText(this, "Заполните адрес API, модель и задачу", Toast.LENGTH_SHORT).show();
             return;
         }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString("endpoint", endpoint).putString("model", model)
-                .putString("mcp_url", mcpUrlEt.getText().toString().trim()).apply();
+        savePreferences();
+
+        // Ключи поиска могли измениться между запусками: перерегистрируем инструмент.
+        registry.register(BuiltinTools.webSearch(webSearch,
+                braveEt.getText().toString().trim(), tavilyEt.getText().toString().trim()));
+        updateStatus();
 
         final AgentLoopEngine.Config cfg = new AgentLoopEngine.Config();
         cfg.endpoint = endpoint;
@@ -151,15 +179,15 @@ public class AgentActivity extends Activity {
         setRunning(true);
         pool.execute(new Runnable() {
             @Override public void run() {
-                final AgentLoopEngine.Result result = engine.run(cfg, task, new ChatCompletionsClient.Cancellation() {
+                final AgentLoopEngine.Result finished = engine.run(cfg, task, new ChatCompletionsClient.Cancellation() {
                     @Override public boolean isCancelled() { return cancelled; }
                 }, new AgentLoopEngine.Listener() {
                     @Override public void onStep(int step, int maxSteps) { log("Шаг " + step + "/" + maxSteps); }
                     @Override public void onToolCall(String toolName, String argumentsJson) {
                         log("→ " + toolName + " " + truncate(argumentsJson, 200));
                     }
-                    @Override public void onToolResult(String toolName, String result, boolean error) {
-                        log((error ? "✗ " : "✓ ") + toolName + ": " + truncate(result.replace('\n', ' '), 300));
+                    @Override public void onToolResult(String toolName, String output, boolean error) {
+                        log((error ? "✗ " : "✓ ") + toolName + ": " + truncate(output.replace('\n', ' '), 300));
                     }
                 }, new AgentLoopEngine.ConfirmationHandler() {
                     @Override public boolean confirm(String toolName, String argumentsJson) {
@@ -168,9 +196,9 @@ public class AgentActivity extends Activity {
                 });
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        if (result.cancelled) answerTv.setText("Остановлено.");
-                        else if (!result.error.isEmpty()) answerTv.setText(result.error);
-                        else answerTv.setText((result.stoppedByStepLimit ? "[достигнут лимит шагов]\n\n" : "") + result.text);
+                        if (finished.cancelled) answerTv.setText("Остановлено.");
+                        else if (!finished.error.isEmpty()) answerTv.setText(finished.error);
+                        else answerTv.setText((finished.stoppedByStepLimit ? "[достигнут лимит шагов]\n\n" : "") + finished.text);
                         setRunning(false);
                     }
                 });
@@ -181,6 +209,7 @@ public class AgentActivity extends Activity {
     private void stopAgent() {
         cancelled = true;
         engine.cancelAll();
+        webSearch.cancelAll();
     }
 
     /** Вызывается из фонового потока; блокирует до ответа пользователя (таймаут 2 минуты = отказ). */
@@ -193,14 +222,14 @@ public class AgentActivity extends Activity {
                 new AlertDialog.Builder(AgentActivity.this)
                         .setTitle("Разрешить действие?")
                         .setMessage(toolName + "\n\n" + truncate(argumentsJson, 600))
-                        .setPositiveButton("Разрешить", new android.content.DialogInterface.OnClickListener() {
-                            @Override public void onClick(android.content.DialogInterface d, int which) { allowed.set(true); latch.countDown(); }
+                        .setPositiveButton("Разрешить", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) { allowed.set(true); latch.countDown(); }
                         })
-                        .setNegativeButton("Отклонить", new android.content.DialogInterface.OnClickListener() {
-                            @Override public void onClick(android.content.DialogInterface d, int which) { latch.countDown(); }
+                        .setNegativeButton("Отклонить", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) { latch.countDown(); }
                         })
-                        .setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
-                            @Override public void onCancel(android.content.DialogInterface d) { latch.countDown(); }
+                        .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                            @Override public void onCancel(DialogInterface d) { latch.countDown(); }
                         })
                         .show();
             }
@@ -223,6 +252,7 @@ public class AgentActivity extends Activity {
             Toast.makeText(this, "Укажите адрес MCP-сервера", Toast.LENGTH_SHORT).show();
             return;
         }
+        savePreferences();
         mcpBtn.setEnabled(false);
         pool.execute(new Runnable() {
             @Override public void run() {
@@ -252,6 +282,40 @@ public class AgentActivity extends Activity {
                 });
             }
         });
+    }
+
+    // ---------- настройки и секреты ----------
+
+    private void savePreferences() {
+        SharedPreferences.Editor editor = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
+        editor.putString("endpoint", endpointEt.getText().toString().trim());
+        editor.putString("model", modelEt.getText().toString().trim());
+        editor.putString("mcp_url", mcpUrlEt.getText().toString().trim());
+        boolean remember = rememberCb.isChecked();
+        editor.putBoolean("remember", remember);
+        saveSecret(editor, "s_api", remember ? keyEt.getText().toString().trim() : "");
+        saveSecret(editor, "s_brave", remember ? braveEt.getText().toString().trim() : "");
+        saveSecret(editor, "s_tavily", remember ? tavilyEt.getText().toString().trim() : "");
+        saveSecret(editor, "s_mcp", remember ? mcpTokenEt.getText().toString().trim() : "");
+        editor.apply();
+    }
+
+    /** Секрет пишется только в зашифрованном виде; при сбое шифрования не сохраняется ничего. */
+    private static void saveSecret(SharedPreferences.Editor editor, String name, String plain) {
+        if (plain == null || plain.isEmpty()) { editor.remove(name); return; }
+        CouncilCrypto.ensureKey();
+        String encrypted = CouncilCrypto.encrypt(plain);
+        if (encrypted.isEmpty() || encrypted.equals(plain)) { editor.remove(name); return; }
+        editor.putString(name, ENC + encrypted);
+    }
+
+    private static String loadSecret(SharedPreferences prefs, String name) {
+        String stored = prefs.getString(name, "");
+        if (stored == null || !stored.startsWith(ENC)) return "";
+        String packed = stored.substring(ENC.length());
+        String plain = CouncilCrypto.decrypt(packed);
+        // decrypt() возвращает входную строку при ошибке — это не секрет.
+        return plain.equals(packed) ? "" : plain;
     }
 
     // ---------- UI-помощники ----------
@@ -328,6 +392,7 @@ public class AgentActivity extends Activity {
     protected void onDestroy() {
         cancelled = true;
         if (engine != null) engine.cancelAll();
+        if (webSearch != null) webSearch.cancelAll();
         pool.shutdownNow();
         super.onDestroy();
     }
