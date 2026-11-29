@@ -6,6 +6,8 @@ OUT=${TMPDIR:-/tmp}/aicouncil-smoke-$$
 rm -rf "$OUT"
 mkdir -p "$OUT"
 LIST="$OUT/sources.txt"
+# Agent mode classes need the real org.json / OkHttp / Android SDK; they are covered by
+# JVM unit tests (app/src/test, ./gradlew testDebugUnitTest) and by the Gradle build.
 find "$ROOT/app/src/main/java" "$ROOT/tools/desktop_smoke/src" -name '*.java' \
   ! -name 'MainActivity.java' \
   ! -name 'CouncilCrypto.java' \
@@ -13,6 +15,11 @@ find "$ROOT/app/src/main/java" "$ROOT/tools/desktop_smoke/src" -name '*.java' \
   ! -name 'ChipFlowLayout.java' \
   ! -name 'LocalDataStore.java' \
   ! -name 'ChatCompletionsClient.java' \
+  ! -name 'Agent*.java' \
+  ! -name 'McpClient.java' \
+  ! -name 'BuiltinTools.java' \
+  ! -name 'Tool.java' \
+  ! -name 'ToolRegistry.java' \
   > "$LIST"
 javac --release 8 -encoding UTF-8 -d "$OUT" @"$LIST"
 
