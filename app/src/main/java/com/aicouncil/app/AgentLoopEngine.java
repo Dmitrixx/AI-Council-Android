@@ -8,7 +8,7 @@ import java.util.Set;
 
 /**
  * Агентный цикл: модель -> tool_calls -> выполнение -> результат модели -> ... -> финальный ответ.
- * Android-независим (как CouncilExecutionEngine) и покрывается обычными Java smoke-тестами.
+ * Android-независим (как CouncilExecutionEngine) и покрывается обычными Java тестами.
  *
  * Безопасность:
  *  - ограничения: шаги, размер результата инструмента;
@@ -36,7 +36,8 @@ public final class AgentLoopEngine {
         public String systemPrompt = DEFAULT_SYSTEM_PROMPT;
         public int maxSteps = 8;
         public int maxToolResultChars = 8000;
-        public double temperature = 0.2;
+        /** NaN = не отправлять: часть моделей принимает только значение по умолчанию (HTTP 400). */
+        public double temperature = Double.NaN;
     }
 
     public static final class Result {
@@ -191,16 +192,17 @@ public final class AgentLoopEngine {
         return new Result(last.message.optString("content", ""), "", false, true, maxSteps);
     }
 
+    /**
+     * Тело запроса. temperature и tool_choice не отправляются по умолчанию: при наличии tools
+     * значение tool_choice «auto» и так по умолчанию, а строгие серверы отклоняют лишние поля.
+     */
     private JSONObject request(Config cfg, JSONArray messages, JSONArray toolDefs, boolean withTools) {
         try {
             JSONObject body = new JSONObject();
             body.put("model", cfg.model);
             body.put("messages", messages);
-            body.put("temperature", cfg.temperature);
-            if (withTools && toolDefs.length() > 0) {
-                body.put("tools", toolDefs);
-                body.put("tool_choice", "auto");
-            }
+            if (!Double.isNaN(cfg.temperature)) body.put("temperature", cfg.temperature);
+            if (withTools && toolDefs.length() > 0) body.put("tools", toolDefs);
             return body;
         } catch (Exception e) {
             throw new IllegalStateException("request JSON", e);

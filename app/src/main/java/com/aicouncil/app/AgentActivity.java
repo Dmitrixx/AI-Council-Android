@@ -2,6 +2,8 @@ package com.aicouncil.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -29,7 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Отдельный экран «Агент»: задача -> цикл инструментов -> ответ, лента шагов, подтверждение
- * опасных действий, веб-поиск и подключение MCP-сервера. Не трогает MainActivity.
+ * опасных действий, веб-поиск, чтение страниц и подключение MCP-сервера. Не трогает MainActivity.
  *
  * Секреты (ключи API, токен MCP) по умолчанию держатся только в памяти. Если включена
  * опция «Запомнить», они шифруются Android Keystore (CouncilCrypto); если шифрование
@@ -43,27 +45,31 @@ public class AgentActivity extends Activity {
 
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final ToolRegistry registry = new ToolRegistry();
+    private WebPageFetchClient fetcher;
     private WebSearchService webSearch;
     private AgentLoopEngine engine;
     private volatile boolean cancelled;
 
-    private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, taskEt;
+    private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, maxStepsEt, taskEt;
     private CheckBox rememberCb;
     private TextView statusTv, logTv, answerTv;
-    private Button runBtn, stopBtn, mcpBtn;
+    private Button runBtn, stopBtn, mcpBtn, copyBtn;
     private ScrollView scroll;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        fetcher = new WebPageFetchClient();
+        webSearch = new WebSearchService(pool, new WebSearchClient(), fetcher);
         registry.register(BuiltinTools.calculator());
-        webSearch = new WebSearchService(pool, new WebSearchClient(), new WebPageFetchClient());
+        registry.register(UrlTools.readUrl(webSearch, fetcher));
         engine = new AgentLoopEngine(new AgentChatClient(), registry);
         buildUi();
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         endpointEt.setText(prefs.getString("endpoint", "https://api.openai.com/v1"));
         modelEt.setText(prefs.getString("model", ""));
         mcpUrlEt.setText(prefs.getString("mcp_url", ""));
+        maxStepsEt.setText(prefs.getString("max_steps", "8"));
         keyEt.setText(loadSecret(prefs, "s_api"));
         braveEt.setText(loadSecret(prefs, "s_brave"));
         tavilyEt.setText(loadSecret(prefs, "s_tavily"));
@@ -115,6 +121,11 @@ public class AgentActivity extends Activity {
         root.addView(mcpTokenEt);
         root.addView(mcpBtn);
 
+        root.addView(label("Максимум шагов агента (1–20)", 13, MUTED));
+        maxStepsEt = field("8", false, false);
+        maxStepsEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+        root.addView(maxStepsEt);
+
         rememberCb = new CheckBox(this);
         rememberCb.setText("Запомнить ключи на устройстве (шифруются Android Keystore)");
         rememberCb.setTextColor(MUTED);
@@ -145,6 +156,10 @@ public class AgentActivity extends Activity {
         answerTv = label("", 15, TEXT);
         answerTv.setTextIsSelectable(true);
         root.addView(answerTv);
+        copyBtn = button("Копировать ответ", new View.OnClickListener() {
+            @Override public void onClick(View v) { copyAnswer(); }
+        });
+        root.addView(copyBtn);
 
         setContentView(scroll);
     }
@@ -172,6 +187,7 @@ public class AgentActivity extends Activity {
         cfg.model = model;
         cfg.apiKey = key;
         cfg.sendAuthorization = !key.isEmpty();
+        cfg.maxSteps = parseMaxSteps();
 
         cancelled = false;
         logTv.setText("");
@@ -206,10 +222,33 @@ public class AgentActivity extends Activity {
         });
     }
 
+    private int parseMaxSteps() {
+        try {
+            int value = Integer.parseInt(maxStepsEt.getText().toString().trim());
+            return Math.max(1, Math.min(20, value));
+        } catch (NumberFormatException invalid) {
+            return 8;
+        }
+    }
+
     private void stopAgent() {
         cancelled = true;
         engine.cancelAll();
         webSearch.cancelAll();
+        fetcher.cancelAll();
+    }
+
+    private void copyAnswer() {
+        CharSequence answer = answerTv.getText();
+        if (answer == null || answer.length() == 0) {
+            Toast.makeText(this, "Ответа пока нет", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("AI Council", answer));
+            Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show();
+        }
     }
 
     /** Вызывается из фонового потока; блокирует до ответа пользователя (таймаут 2 минуты = отказ). */
@@ -291,6 +330,7 @@ public class AgentActivity extends Activity {
         editor.putString("endpoint", endpointEt.getText().toString().trim());
         editor.putString("model", modelEt.getText().toString().trim());
         editor.putString("mcp_url", mcpUrlEt.getText().toString().trim());
+        editor.putString("max_steps", String.valueOf(parseMaxSteps()));
         boolean remember = rememberCb.isChecked();
         editor.putBoolean("remember", remember);
         saveSecret(editor, "s_api", remember ? keyEt.getText().toString().trim() : "");
@@ -393,6 +433,7 @@ public class AgentActivity extends Activity {
         cancelled = true;
         if (engine != null) engine.cancelAll();
         if (webSearch != null) webSearch.cancelAll();
+        if (fetcher != null) fetcher.cancelAll();
         pool.shutdownNow();
         super.onDestroy();
     }
