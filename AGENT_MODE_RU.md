@@ -1,53 +1,68 @@
-# Агентный режим AI Council (ветка `agent-mode`)
+# Агентный режим AI Council
 
-Этот PR **только добавляет** новые классы и не меняет существующие. Совет (`CouncilExecutionEngine`) продолжает работать как раньше; агент может вызвать его как инструмент `ask_council`.
+Агент решает задачу в цикле: модель вызывает инструменты, получает результаты и повторяет, пока не даст финальный ответ.
+Совет (`CouncilExecutionEngine`) не тронут и работает как раньше.
 
-## Новые классы (пакет `com.aicouncil.app`)
+## Классы (пакет `com.aicouncil.app`)
 
 | Класс | Назначение |
 |---|---|
-| `Tool` | Контракт инструмента (имя, описание, JSON-схема, подтверждение, `execute`) |
-| `ToolRegistry` | Реестр: встроенные инструменты и MCP в одном списке, формат OpenAI `tools` |
-| `AgentChatClient` | Непотоковый клиент с `tools` / `tool_calls` (использует `EndpointPolicy`, `ProviderErrorFormatter`, `SecretRedactor`) |
-| `AgentLoopEngine` | Цикл «модель → инструмент → результат → …», лимит шагов, подтверждения, защита от повторных вызовов |
-| `BuiltinTools` | `calculate`, `web_search` (через `WebSearchService`), `ask_council` (через `CouncilBridge`) |
-| `McpClient` | Клиент MCP по HTTP: подключает любой MCP-сервер и регистрирует его инструменты |
+| `Tool`, `ToolRegistry` | Контракт и реестр инструментов (формат OpenAI `tools`) |
+| `AgentChatClient` | Клиент с `tools` / `tool_calls`, без стрима; повтор при 429 и 5xx |
+| `AgentLoopEngine` | Цикл агента: лимит шагов, подтверждения, защита от повторных вызовов, отмена |
+| `BuiltinTools` | `calculate`, `web_search`, `ask_council` (через `CouncilBridge`) |
+| `McpClient` | Подключение MCP-серверов по HTTP (JSON и SSE) |
+| `AgentActivity` | Экран «Агент» — вторая иконка запуска «AI Council Агент» |
+
+## Как пользоваться
+
+1. Откройте приложение «AI Council Агент» (отдельная иконка).
+2. Укажите адрес API (OpenAI-совместимый), модель и ключ. Модель должна поддерживать tool calling.
+3. По желанию добавьте ключи Brave/Tavily для веб-поиска и подключите MCP-сервер (адрес + токен).
+4. Опишите задачу и нажмите «Запустить». Шаги видны в ленте, «Стоп» прерывает работу.
+5. Действия, меняющие данные (все MCP-инструменты без `readOnlyHint=true`), выполняются только после вашего подтверждения.
 
 ## Безопасность
 
-- Результаты инструментов помечаются как **недоверенные данные** (защита от prompt injection) и проходят `SecretRedactor`.
-- Инструменты, меняющие данные (все MCP-инструменты без `readOnlyHint=true`), выполняются только после `ConfirmationHandler.confirm(...)`.
+- Результаты инструментов помечаются как недоверенные данные (защита от prompt injection) и проходят `SecretRedactor`.
 - Лимиты: шаги (по умолчанию 8, максимум 20), размер результата инструмента (8000 символов).
-- MCP: только HTTPS (HTTP — локальные адреса), токен задаётся вызывающим кодом в заголовках.
-- В режиме «Local-only AI» внешние инструменты (`web_search`, MCP) регистрировать не следует.
+- MCP и API облака: только HTTPS; HTTP разрешён для локальных адресов (`EndpointPolicy`).
+- Секреты по умолчанию только в памяти. Если включено «Запомнить», они шифруются Android Keystore (`CouncilCrypto`); при сбое шифрования не сохраняются вообще.
 
-## Подключение в `MainActivity` (пример)
+## Подключение в свой код (пример)
 
 ```java
 ToolRegistry registry = new ToolRegistry();
 registry.register(BuiltinTools.calculator());
-registry.register(BuiltinTools.webSearch(webSearchService, braveKey, tavilyKey));
 registry.register(BuiltinTools.askCouncil((question, mode, cancel) -> runCouncilBlocking(question, mode)));
-
-// Любой MCP-сервер (пример: GitHub; токен хранить в зашифрованных настройках)
-Map<String, String> headers = new HashMap<>();
-headers.put("Authorization", "Bearer " + githubToken);
-McpClient github = new McpClient("github", "https://api.githubcopilot.com/mcp", headers);
-for (Tool tool : github.connect(cancel)) registry.register(tool);   // в фоновом потоке
-
-AgentLoopEngine.Config cfg = new AgentLoopEngine.Config();
-cfg.endpoint = slot.endpoint; cfg.model = slot.model; cfg.apiKey = slot.apiKey;
 
 AgentLoopEngine engine = new AgentLoopEngine(new AgentChatClient(), registry);
 AgentLoopEngine.Result result = engine.run(cfg, userTask, cancel, listener, confirmationHandler);
 ```
 
-`runCouncilBlocking` должен вызывать существующий конвейер совета в фоновом потоке и возвращать итоговый текст координатора.
+`runCouncilBlocking` должен запускать существующий конвейер совета в фоновом потоке и возвращать текст координатора.
 
-## Ограничения этой версии
+## Тесты
 
-- Код не собирался и не запускался (нет Gradle в среде автора PR): нужен прогон CI `android-build.yml`.
-- Требуется модель с поддержкой tool calling через OpenAI-совместимый API; многие локальные модели Ollama поддерживают его слабо.
-- UI агента (экран, лента шагов, диалог подтверждения) и сохранение шагов в `LocalDataStore` — следующий шаг.
-- Имена MCP-инструментов обрезаются до 64 символов; при коллизии последний зарегистрированный перекрывает предыдущий.
-- Не добавлены Java smoke-тесты для `AgentLoopEngine` (рекомендуется мок `AgentChatClient`).
+JVM-тесты в `app/src/test` (клиент, цикл, MCP, калькулятор) ходят на локальный HTTP-сервер, внешняя сеть не нужна:
+
+```
+./gradlew testDebugUnitTest
+```
+
+Новые классы исключены из офлайн-компиляции `tools/desktop_smoke/run.sh` (там только заглушки org.json/OkHttp/Android).
+
+Чтобы тесты запускались в CI, добавьте в `.github/workflows/android-build.yml` перед шагом «Build debug APK»:
+
+```yaml
+      - name: JVM unit tests (agent mode)
+        continue-on-error: true   # убрать, когда шаг станет зелёным
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: gradle --no-daemon --stacktrace testDebugUnitTest
+```
+
+## Что осталось
+
+- `ask_council` и общие зашифрованные слоты провайдеров требуют правки `MainActivity` (кнопка запуска агента и мост к конвейеру совета).
+- Сохранение истории шагов агента в `LocalDataStore`.
+- Нужна проверка на реальной модели: цикл пока проверен только тестами с имитацией сервера.
