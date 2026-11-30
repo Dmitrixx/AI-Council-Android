@@ -18,6 +18,7 @@ find "$ROOT/app/src/main/java" "$ROOT/tools/desktop_smoke/src" -name '*.java' \
   ! -name 'Agent*.java' \
   ! -name 'McpClient.java' \
   ! -name 'BuiltinTools.java' \
+  ! -name 'UrlTools.java' \
   ! -name 'Tool.java' \
   ! -name 'ToolRegistry.java' \
   > "$LIST"
