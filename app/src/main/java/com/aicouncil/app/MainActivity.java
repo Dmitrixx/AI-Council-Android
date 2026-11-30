@@ -17,7 +17,7 @@ import android.widget.TextView;
  * execution engine; this screen keeps the on-device checks usable.
  */
 public final class MainActivity extends Activity {
-    /* APP_VERSION = "4.0.0" */
+    /* APP_VERSION = "4.0.1" */
 
     private EditText taskField;
     private TextView report;
