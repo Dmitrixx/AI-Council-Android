@@ -239,6 +239,10 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
+      - name: JVM unit tests (agent mode)
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: gradle --no-daemon --stacktrace testDebugUnitTest
+
       - name: Static verification
         working-directory: ${{ steps.source.outputs.project_dir }}
         run: python3 tools/verify_project.py
@@ -364,3 +368,6 @@ jobs:
           # The emulator action executes each script line in a separate shell.
           # Keep the command on one line so shell control blocks are not split.
           script: cd "$GITHUB_WORKSPACE/${{ steps.source.outputs.project_dir }}" && gradle --no-daemon --stacktrace connectedDebugAndroidTest
+        env:
+          # The action disables KVM on hosted Linux; current emulator builds require explicit TCG opt-in.
+          ANDROID_I_WANT_MY_TCG: "yes"
