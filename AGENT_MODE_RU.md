@@ -20,7 +20,7 @@
 2. Укажите адрес API (OpenAI-совместимый), модель и ключ. Модель должна поддерживать tool calling.
 3. По желанию добавьте ключи Brave/Tavily для веб-поиска и подключите MCP-сервер (адрес + токен).
 4. Опишите задачу и нажмите «Запустить». Шаги видны в ленте, «Стоп» прерывает работу.
-5. Действия, меняющие данные (все MCP-инструменты без `readOnlyHint=true`), выполняются только после вашего подтверждения.
+5. Все вызовы MCP-инструментов требуют вашего подтверждения. `readOnlyHint` — лишь подсказка удалённого сервера, а не гарантия безопасности.
 
 ## Безопасность
 
@@ -50,16 +50,7 @@ JVM-тесты в `app/src/test` (клиент, цикл, MCP, калькуля�
 ./gradlew testDebugUnitTest
 ```
 
-Новые классы исключены из офлайн-компиляции `tools/desktop_smoke/run.sh` (там только заглушки org.json/OkHttp/Android).
-
-Чтобы тесты запускались в CI, добавьте в `.github/workflows/android-build.yml` перед шагом «Build debug APK»:
-
-```yaml
-      - name: JVM unit tests (agent mode)
-        continue-on-error: true   # убрать, когда шаг станет зелёным
-        working-directory: ${{ steps.source.outputs.project_dir }}
-        run: gradle --no-daemon --stacktrace testDebugUnitTest
-```
+Новые классы исключены из офлайн-компиляции `tools/desktop_smoke/run.sh` (там только заглушки org.json/OkHttp/Android). JVM-тесты агентного режима автоматически запускаются отдельным обязательным шагом GitHub Actions.
 
 ## Что осталось
 
