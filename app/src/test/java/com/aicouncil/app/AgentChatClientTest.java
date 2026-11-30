@@ -55,7 +55,7 @@ public class AgentChatClientTest {
     }
 
     @After
-    public void stopServer() {
+    public void stopServer() throws Exception {
         if (server != null) server.shutdown();
     }
 
