@@ -48,6 +48,7 @@ public class AgentActivity extends Activity {
     private WebPageFetchClient fetcher;
     private WebSearchService webSearch;
     private AgentLoopEngine engine;
+    private volatile McpClient activeMcpClient;
     private volatile boolean cancelled;
 
     private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, maxStepsEt, taskEt;
@@ -236,6 +237,8 @@ public class AgentActivity extends Activity {
         engine.cancelAll();
         webSearch.cancelAll();
         fetcher.cancelAll();
+        McpClient client = activeMcpClient;
+        if (client != null) client.cancelAll();
     }
 
     private void copyAnswer() {
@@ -301,7 +304,10 @@ public class AgentActivity extends Activity {
                     try { host = new java.net.URL(url).getHost(); } catch (Exception badUrl) { host = "mcp"; }
                     Map<String, String> headers = new HashMap<String, String>();
                     if (!token.isEmpty()) headers.put("Authorization", "Bearer " + token);
+                    McpClient previous = activeMcpClient;
+                    if (previous != null) previous.cancelAll();
                     McpClient client = new McpClient(host, url, headers);
+                    activeMcpClient = client;
                     registry.unregisterPrefix(client.toolPrefix());
                     List<Tool> tools = client.connect(new ChatCompletionsClient.Cancellation() {
                         @Override public boolean isCancelled() { return false; }
@@ -434,6 +440,8 @@ public class AgentActivity extends Activity {
         if (engine != null) engine.cancelAll();
         if (webSearch != null) webSearch.cancelAll();
         if (fetcher != null) fetcher.cancelAll();
+        McpClient client = activeMcpClient;
+        if (client != null) client.cancelAll();
         pool.shutdownNow();
         super.onDestroy();
     }
