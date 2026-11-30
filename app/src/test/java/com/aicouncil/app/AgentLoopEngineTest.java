@@ -306,4 +306,24 @@ public class AgentLoopEngineTest {
         return root.toString();
     }
 
+    private static final class CountingTool implements Tool {
+        final AtomicInteger runs = new AtomicInteger();
+        private final String name;
+        private final boolean confirm;
+
+        CountingTool(String name, boolean confirm) {
+            this.name = name;
+            this.confirm = confirm;
+        }
+
+        @Override public String name() { return name; }
+        @Override public String description() { return "test tool"; }
+        @Override public JSONObject inputSchema() { return new JSONObject(); }
+        @Override public boolean requiresConfirmation() { return confirm; }
+        @Override public String execute(JSONObject arguments, ChatCompletionsClient.Cancellation cancellation) {
+            runs.incrementAndGet();
+            return "done";
+        }
+    }
+
 }
