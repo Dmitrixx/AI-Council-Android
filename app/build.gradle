@@ -12,8 +12,8 @@ android {
         applicationId 'com.aicouncil.app'
         minSdk 23
         targetSdk 36
-        versionCode 268
-        versionName '4.0.0'
+        versionCode 269
+        versionName '4.0.1'
     }
 
     compileOptions {
