@@ -21,7 +21,6 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -39,6 +38,7 @@ public class McpClientTest {
     /** Каждый вызов: method|Authorization|Mcp-Session-Id. */
     private final List<String> seen = new CopyOnWriteArrayList<String>();
     private String url;
+    private volatile boolean wrongResponseId;
 
     @Before
     public void startServer() throws Exception {
@@ -69,7 +69,7 @@ public class McpClientTest {
                     }
                     JSONObject response = new JSONObject();
                     response.put("jsonrpc", "2.0");
-                    response.put("id", request.get("id"));
+                    response.put("id", wrongResponseId ? request.getInt("id") + 100 : request.get("id"));
                     response.put("result", result);
                     String payload = sse ? "event: message\ndata: " + response.toString() + "\n\n" : response.toString();
                     byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
@@ -99,8 +99,8 @@ public class McpClientTest {
         assertEquals(2, tools.size());
         Tool read = find(tools, "mcp_test_read_thing");
         Tool write = find(tools, "mcp_test_write_thing");
-        assertFalse("readOnlyHint=true must not need confirmation", read.requiresConfirmation());
-        assertTrue("tools without readOnlyHint must need confirmation", write.requiresConfirmation());
+        assertTrue("readOnlyHint is advisory; MCP tools always require confirmation", read.requiresConfirmation());
+        assertTrue("MCP tools always require confirmation", write.requiresConfirmation());
         assertTrue(read.description().startsWith("[MCP:test]"));
 
         assertTrue(seen.contains("initialize|Bearer tok|null"));
@@ -119,6 +119,17 @@ public class McpClientTest {
         String error = find(tools, "mcp_test_write_thing").execute(new JSONObject(), NEVER);
         assertTrue(error.startsWith("ОШИБКА инструмента MCP"));
         assertTrue(error.contains("boom"));
+    }
+
+    @Test
+    public void mismatchedJsonRpcResponseIdIsRejected() throws Exception {
+        wrongResponseId = true;
+        try {
+            newClient().connect(NEVER);
+            fail("expected IOException for mismatched JSON-RPC id");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("пустой ответ"));
+        }
     }
 
     @Test
