@@ -1,20 +1,15 @@
 package com.aicouncil.app;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpServer;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.util.List;
+ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.Assert.assertEquals;
@@ -30,31 +25,28 @@ public class AgentRequestShapeTest {
         @Override public boolean isCancelled() { return false; }
     };
 
-    private HttpServer server;
+    private MockWebServer server;
     private final List<String> bodies = new CopyOnWriteArrayList<String>();
     private String endpoint;
 
     @Before
     public void startServer() throws Exception {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
-        server.createContext("/v1/chat/completions", new HttpHandler() {
-            @Override public void handle(HttpExchange exchange) throws IOException {
-                bodies.add(readAll(exchange.getRequestBody()));
-                byte[] bytes = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}"
-                        .getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, bytes.length);
-                exchange.getResponseBody().write(bytes);
-                exchange.close();
+        server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                bodies.add(request.getBody().readUtf8());
+                return new MockResponse().setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}");
             }
         });
         server.start();
-        endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+        endpoint = server.url("/v1").newBuilder().host("127.0.0.1").build().toString();
     }
 
     @After
     public void stopServer() {
-        if (server != null) server.stop(0);
+        if (server != null) server.shutdown();
     }
 
     @Test
@@ -86,11 +78,4 @@ public class AgentRequestShapeTest {
         new AgentLoopEngine(new AgentChatClient(), registry).run(cfg, "x", NEVER, null, null);
     }
 
-    private static String readAll(InputStream input) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int count;
-        while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
-    }
 }
