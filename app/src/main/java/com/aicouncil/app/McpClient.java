@@ -17,6 +17,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -35,6 +37,7 @@ public final class McpClient {
     private final OkHttpClient http;
     private String sessionId = "";
     private int nextId = 1;
+    private final Set<okhttp3.Call> activeCalls = ConcurrentHashMap.newKeySet();
 
     public McpClient(String serverName, String url, Map<String, String> headers) {
         this.serverName = sanitize(serverName == null || serverName.isEmpty() ? "server" : serverName);
@@ -49,6 +52,13 @@ public final class McpClient {
     }
 
     public String toolPrefix() { return "mcp_" + serverName + "_"; }
+
+    /** Interrupts in-flight MCP requests, for example when the user presses Stop. */
+    public void cancelAll() {
+        for (okhttp3.Call call : activeCalls) {
+            try { call.cancel(); } catch (Exception ignored) { }
+        }
+    }
 
     /** Подключается к серверу и возвращает его инструменты. */
     public synchronized List<Tool> connect(ChatCompletionsClient.Cancellation cancellation) throws Exception {
@@ -78,7 +88,6 @@ public final class McpClient {
     private final class McpTool implements Tool {
         private final String remoteName, localName, description;
         private final JSONObject schema;
-        private final boolean readOnly;
 
         McpTool(JSONObject item) throws Exception {
             remoteName = item.optString("name");
@@ -87,14 +96,14 @@ public final class McpClient {
             description = item.optString("description", remoteName);
             JSONObject s = item.optJSONObject("inputSchema");
             schema = s != null ? s : new JSONObject("{\"type\":\"object\",\"properties\":{}}");
-            JSONObject annotations = item.optJSONObject("annotations");
-            readOnly = annotations != null && annotations.optBoolean("readOnlyHint", false);
+            // MCP annotations are hints supplied by the remote server, not a security boundary.
+            // Even a tool marked readOnlyHint=true requires explicit user approval.
         }
 
         @Override public String name() { return localName; }
         @Override public String description() { return "[MCP:" + serverName + "] " + description; }
         @Override public JSONObject inputSchema() { return schema; }
-        @Override public boolean requiresConfirmation() { return !readOnly; }
+        @Override public boolean requiresConfirmation() { return true; }
 
         @Override
         public String execute(JSONObject arguments, ChatCompletionsClient.Cancellation cancellation) throws Exception {
@@ -148,15 +157,23 @@ public final class McpClient {
                 .post(RequestBody.create(body.toString(), JSON));
         for (Map.Entry<String, String> header : headers.entrySet()) builder.header(header.getKey(), header.getValue());
         if (!sessionId.isEmpty()) builder.header("Mcp-Session-Id", sessionId);
-        try (okhttp3.Response response = http.newCall(builder.build()).execute()) {
-            String session = response.header("Mcp-Session-Id");
-            if (session != null && !session.isEmpty()) sessionId = session;
-            String raw = readLimited(response.body());
-            if (!response.isSuccessful()) {
-                throw new IOException("MCP HTTP " + response.code() + (response.code() == 401 || response.code() == 403
-                        ? " — проверьте токен доступа" : ""));
+        okhttp3.Call call = http.newCall(builder.build());
+        activeCalls.add(call);
+        try {
+            if (cancellation != null && cancellation.isCancelled()) call.cancel();
+            try (okhttp3.Response response = call.execute()) {
+                if (cancellation != null && cancellation.isCancelled()) throw new IOException("Отменено");
+                String session = response.header("Mcp-Session-Id");
+                if (session != null && !session.isEmpty()) sessionId = session;
+                String raw = readLimited(response.body());
+                if (!response.isSuccessful()) {
+                    throw new IOException("MCP HTTP " + response.code() + (response.code() == 401 || response.code() == 403
+                            ? " — проверьте токен доступа" : ""));
+                }
+                return raw;
             }
-            return raw;
+        } finally {
+            activeCalls.remove(call);
         }
     }
 
@@ -165,7 +182,10 @@ public final class McpClient {
         if (raw == null || raw.trim().isEmpty()) return null;
         String trimmed = raw.trim();
         try {
-            if (trimmed.startsWith("{")) return new JSONObject(trimmed);
+            if (trimmed.startsWith("{")) {
+                JSONObject candidate = new JSONObject(trimmed);
+                return candidate.optInt("id", -1) == id ? candidate : null;
+            }
         } catch (Exception ignored) { }
         for (String line : trimmed.split("\\r?\\n")) {
             if (!line.startsWith("data:")) continue;
@@ -185,6 +205,9 @@ public final class McpClient {
             while (total < MAX_RESPONSE_BYTES && (count = input.read(buffer, 0, Math.min(buffer.length, MAX_RESPONSE_BYTES - total))) != -1) {
                 bytes.write(buffer, 0, count);
                 total += count;
+            }
+            if (total == MAX_RESPONSE_BYTES && input.read() != -1) {
+                throw new IOException("MCP response exceeds " + MAX_RESPONSE_BYTES + " bytes");
             }
             return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
         }
