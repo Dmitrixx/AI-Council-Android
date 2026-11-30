@@ -20,6 +20,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Отдельный экран «Агент»: задача -> цикл инструментов -> ответ, лента шагов, подтверждение
- * опасных действий, веб-поиск, чтение страниц и подключение MCP-сервера. Не трогает MainActivity.
+ * опасных действий, веб-поиск, чтение страниц, MCP-сервер и продолжение диалога
+ * (последние реплики хранятся только в памяти экрана). Не трогает MainActivity.
  *
  * Секреты (ключи API, токен MCP) по умолчанию держатся только в памяти. Если включена
  * опция «Запомнить», они шифруются Android Keystore (CouncilCrypto); если шифрование
@@ -42,19 +44,22 @@ public class AgentActivity extends Activity {
     private static final int BG = 0xFF14181C, SURFACE = 0xFF1E2327, TEXT = 0xFFEAF0F2, MUTED = 0xFF9AA7AD, ACCENT = 0xFF4FD1A5;
     private static final String PREFS = "agent_prefs";
     private static final String ENC = "enc:";
+    /** Сколько реплик (user + assistant) помнит диалог — 6 пар. */
+    private static final int MAX_HISTORY_ENTRIES = 12;
+    private static final int MAX_HISTORY_CHARS = 4000;
 
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final ToolRegistry registry = new ToolRegistry();
+    private final ArrayList<String[]> history = new ArrayList<String[]>();
     private WebPageFetchClient fetcher;
     private WebSearchService webSearch;
     private AgentLoopEngine engine;
-    private volatile McpClient activeMcpClient;
     private volatile boolean cancelled;
 
     private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, maxStepsEt, taskEt;
     private CheckBox rememberCb;
     private TextView statusTv, logTv, answerTv;
-    private Button runBtn, stopBtn, mcpBtn, copyBtn;
+    private Button runBtn, stopBtn, mcpBtn, copyBtn, newChatBtn;
     private ScrollView scroll;
 
     @Override
@@ -132,7 +137,7 @@ public class AgentActivity extends Activity {
         rememberCb.setTextColor(MUTED);
         root.addView(rememberCb);
 
-        root.addView(label("Задача", 13, MUTED));
+        root.addView(label("Задача (диалог продолжается, пока не нажмёте «Новый диалог»)", 13, MUTED));
         taskEt = field("Что нужно сделать?", false, true);
         root.addView(taskEt);
 
@@ -157,10 +162,18 @@ public class AgentActivity extends Activity {
         answerTv = label("", 15, TEXT);
         answerTv.setTextIsSelectable(true);
         root.addView(answerTv);
+
+        LinearLayout resultRow = new LinearLayout(this);
+        resultRow.setOrientation(LinearLayout.HORIZONTAL);
         copyBtn = button("Копировать ответ", new View.OnClickListener() {
             @Override public void onClick(View v) { copyAnswer(); }
         });
-        root.addView(copyBtn);
+        newChatBtn = button("Новый диалог", new View.OnClickListener() {
+            @Override public void onClick(View v) { newDialog(); }
+        });
+        resultRow.addView(copyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        resultRow.addView(newChatBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(resultRow);
 
         setContentView(scroll);
     }
@@ -189,6 +202,7 @@ public class AgentActivity extends Activity {
         cfg.apiKey = key;
         cfg.sendAuthorization = !key.isEmpty();
         cfg.maxSteps = parseMaxSteps();
+        cfg.history = new ArrayList<String[]>(history);
 
         cancelled = false;
         logTv.setText("");
@@ -213,14 +227,38 @@ public class AgentActivity extends Activity {
                 });
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        if (finished.cancelled) answerTv.setText("Остановлено.");
-                        else if (!finished.error.isEmpty()) answerTv.setText(finished.error);
-                        else answerTv.setText((finished.stoppedByStepLimit ? "[достигнут лимит шагов]\n\n" : "") + finished.text);
+                        if (finished.cancelled) {
+                            answerTv.setText("Остановлено.");
+                        } else if (!finished.error.isEmpty()) {
+                            answerTv.setText(finished.error);
+                        } else {
+                            answerTv.setText((finished.stoppedByStepLimit ? "[достигнут лимит шагов]\n\n" : "") + finished.text);
+                            if (!finished.text.isEmpty()) rememberTurn(task, finished.text);
+                        }
                         setRunning(false);
                     }
                 });
             }
         });
+    }
+
+    /** Добавляет обмен в историю (только текст задачи и ответа, без результатов инструментов). */
+    private void rememberTurn(String task, String answer) {
+        history.add(new String[]{"user", truncate(task, MAX_HISTORY_CHARS)});
+        history.add(new String[]{"assistant", truncate(answer, MAX_HISTORY_CHARS)});
+        while (history.size() > MAX_HISTORY_ENTRIES) {
+            history.remove(0);
+            history.remove(0);
+        }
+        updateStatus();
+    }
+
+    private void newDialog() {
+        history.clear();
+        logTv.setText("");
+        answerTv.setText("");
+        taskEt.setText("");
+        updateStatus();
     }
 
     private int parseMaxSteps() {
@@ -237,8 +275,6 @@ public class AgentActivity extends Activity {
         engine.cancelAll();
         webSearch.cancelAll();
         fetcher.cancelAll();
-        McpClient client = activeMcpClient;
-        if (client != null) client.cancelAll();
     }
 
     private void copyAnswer() {
@@ -304,10 +340,7 @@ public class AgentActivity extends Activity {
                     try { host = new java.net.URL(url).getHost(); } catch (Exception badUrl) { host = "mcp"; }
                     Map<String, String> headers = new HashMap<String, String>();
                     if (!token.isEmpty()) headers.put("Authorization", "Bearer " + token);
-                    McpClient previous = activeMcpClient;
-                    if (previous != null) previous.cancelAll();
                     McpClient client = new McpClient(host, url, headers);
-                    activeMcpClient = client;
                     registry.unregisterPrefix(client.toolPrefix());
                     List<Tool> tools = client.connect(new ChatCompletionsClient.Cancellation() {
                         @Override public boolean isCancelled() { return false; }
@@ -367,13 +400,14 @@ public class AgentActivity extends Activity {
     // ---------- UI-помощники ----------
 
     private void updateStatus() {
-        statusTv.setText("Доступно инструментов: " + registry.size()
-                + " · действия, меняющие данные, требуют подтверждения");
+        statusTv.setText("Инструментов: " + registry.size() + " · контекст диалога: " + history.size()
+                + " сообщ. · действия, меняющие данные, требуют подтверждения");
     }
 
     private void setRunning(boolean running) {
         runBtn.setEnabled(!running);
         stopBtn.setEnabled(running);
+        newChatBtn.setEnabled(!running);
     }
 
     private void log(final String line) {
@@ -440,8 +474,6 @@ public class AgentActivity extends Activity {
         if (engine != null) engine.cancelAll();
         if (webSearch != null) webSearch.cancelAll();
         if (fetcher != null) fetcher.cancelAll();
-        McpClient client = activeMcpClient;
-        if (client != null) client.cancelAll();
         pool.shutdownNow();
         super.onDestroy();
     }
