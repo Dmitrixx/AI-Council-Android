@@ -1,21 +1,16 @@
 package com.aicouncil.app;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpServer;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
+ import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -34,37 +29,35 @@ public class AgentLoopEngineTest {
         @Override public boolean isCancelled() { return false; }
     };
 
-    private HttpServer server;
+    private MockWebServer server;
     private final List<String> requests = new CopyOnWriteArrayList<String>();
     private final ArrayDeque<String> responses = new ArrayDeque<String>();
     private String endpoint;
 
     @Before
     public void startServer() throws Exception {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
-        server.createContext("/v1/chat/completions", new HttpHandler() {
-            @Override public void handle(HttpExchange exchange) throws IOException {
-                requests.add(readAll(exchange.getRequestBody()));
+        server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                requests.add(request.getBody().readUtf8());
                 String reply;
                 synchronized (responses) {
                     reply = responses.isEmpty()
                             ? "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"UNEXPECTED REQUEST\"}}]}"
                             : responses.poll();
                 }
-                byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, bytes.length);
-                exchange.getResponseBody().write(bytes);
-                exchange.close();
+                return new MockResponse().setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(reply);
             }
         });
         server.start();
-        endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+        endpoint = server.url("/v1").newBuilder().host("127.0.0.1").build().toString();
     }
 
     @After
     public void stopServer() {
-        if (server != null) server.stop(0);
+        if (server != null) server.shutdown();
     }
 
     // ---------- цикл ----------
@@ -313,31 +306,4 @@ public class AgentLoopEngineTest {
         return root.toString();
     }
 
-    private static String readAll(InputStream input) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int count;
-        while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
-    }
-
-    private static final class CountingTool implements Tool {
-        final AtomicInteger runs = new AtomicInteger();
-        private final String name;
-        private final boolean confirm;
-
-        CountingTool(String name, boolean confirm) {
-            this.name = name;
-            this.confirm = confirm;
-        }
-
-        @Override public String name() { return name; }
-        @Override public String description() { return "test tool"; }
-        @Override public JSONObject inputSchema() { return new JSONObject(); }
-        @Override public boolean requiresConfirmation() { return confirm; }
-        @Override public String execute(JSONObject arguments, ChatCompletionsClient.Cancellation cancellation) {
-            runs.incrementAndGet();
-            return "done";
-        }
-    }
 }
