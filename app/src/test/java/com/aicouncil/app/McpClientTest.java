@@ -1,20 +1,16 @@
 package com.aicouncil.app;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpServer;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +30,7 @@ public class McpClientTest {
         @Override public boolean isCancelled() { return false; }
     };
 
-    private HttpServer server;
+    private MockWebServer server;
     /** Каждый вызов: method|Authorization|Mcp-Session-Id. */
     private final List<String> seen = new CopyOnWriteArrayList<String>();
     private String url;
@@ -42,25 +38,24 @@ public class McpClientTest {
 
     @Before
     public void startServer() throws Exception {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
-        server.createContext("/mcp", new HttpHandler() {
-            @Override public void handle(HttpExchange exchange) throws IOException {
+        server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest requestLine) {
                 try {
-                    JSONObject request = new JSONObject(readAll(exchange.getRequestBody()));
+                    JSONObject request = new JSONObject(requestLine.getBody().readUtf8());
                     String method = request.optString("method");
-                    seen.add(method + "|" + exchange.getRequestHeaders().getFirst("Authorization")
-                            + "|" + exchange.getRequestHeaders().getFirst("Mcp-Session-Id"));
+                    seen.add(method + "|" + requestLine.getHeader("Authorization")
+                            + "|" + requestLine.getHeader("Mcp-Session-Id"));
                     if (method.startsWith("notifications/")) {
-                        exchange.sendResponseHeaders(202, -1);
-                        exchange.close();
-                        return;
+                        return new MockResponse().setResponseCode(202);
                     }
                     JSONObject result = new JSONObject();
                     boolean sse = false;
+                    boolean initialize = false;
                     if ("initialize".equals(method)) {
                         result.put("protocolVersion", "2025-06-18");
                         result.put("capabilities", new JSONObject());
-                        exchange.getResponseHeaders().add("Mcp-Session-Id", "sess-1");
+                        initialize = true;
                     } else if ("tools/list".equals(method)) {
                         result.put("tools", toolsList());
                         sse = true;
@@ -72,24 +67,23 @@ public class McpClientTest {
                     response.put("id", wrongResponseId ? request.getInt("id") + 100 : request.get("id"));
                     response.put("result", result);
                     String payload = sse ? "event: message\ndata: " + response.toString() + "\n\n" : response.toString();
-                    byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
-                    exchange.getResponseHeaders().add("Content-Type", sse ? "text/event-stream" : "application/json");
-                    exchange.sendResponseHeaders(200, bytes.length);
-                    exchange.getResponseBody().write(bytes);
-                    exchange.close();
-                } catch (Exception e) {
-                    exchange.sendResponseHeaders(500, -1);
-                    exchange.close();
+                    MockResponse mock = new MockResponse().setResponseCode(200)
+                            .setHeader("Content-Type", sse ? "text/event-stream" : "application/json")
+                            .setBody(payload);
+                    if (initialize) mock.setHeader("Mcp-Session-Id", "sess-1");
+                    return mock;
+                } catch (Exception error) {
+                    return new MockResponse().setResponseCode(500);
                 }
             }
         });
         server.start();
-        url = "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
+        url = server.url("/mcp").newBuilder().host("127.0.0.1").build().toString();
     }
 
     @After
     public void stopServer() {
-        if (server != null) server.stop(0);
+        if (server != null) server.shutdown();
     }
 
     @Test
@@ -203,11 +197,4 @@ public class McpClientTest {
         return result;
     }
 
-    private static String readAll(InputStream input) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int count;
-        while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
-    }
 }
