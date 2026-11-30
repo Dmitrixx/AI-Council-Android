@@ -1,21 +1,16 @@
 package com.aicouncil.app;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpServer;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
+ import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -35,7 +30,7 @@ public class AgentChatClientTest {
     };
     private static final String OK_BODY = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}";
 
-    private HttpServer server;
+    private MockWebServer server;
     private final List<String> bodies = new CopyOnWriteArrayList<String>();
     private final List<String> authHeaders = new CopyOnWriteArrayList<String>();
     private final ArrayDeque<Object[]> script = new ArrayDeque<Object[]>();
@@ -43,27 +38,25 @@ public class AgentChatClientTest {
 
     @Before
     public void startServer() throws Exception {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
-        server.createContext("/v1/chat/completions", new HttpHandler() {
-            @Override public void handle(HttpExchange exchange) throws IOException {
-                bodies.add(readAll(exchange.getRequestBody()));
-                authHeaders.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+        server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                bodies.add(request.getBody().readUtf8());
+                authHeaders.add(String.valueOf(request.getHeader("Authorization")));
                 Object[] step;
                 synchronized (script) { step = script.isEmpty() ? new Object[]{200, OK_BODY} : script.poll(); }
-                byte[] bytes = ((String) step[1]).getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders((Integer) step[0], bytes.length);
-                exchange.getResponseBody().write(bytes);
-                exchange.close();
+                return new MockResponse().setResponseCode((Integer) step[0])
+                        .setHeader("Content-Type", "application/json")
+                        .setBody((String) step[1]);
             }
         });
         server.start();
-        endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+        endpoint = server.url("/v1").newBuilder().host("127.0.0.1").build().toString();
     }
 
     @After
     public void stopServer() {
-        if (server != null) server.stop(0);
+        if (server != null) server.shutdown();
     }
 
     @Test
@@ -143,11 +136,4 @@ public class AgentChatClientTest {
         return body;
     }
 
-    private static String readAll(InputStream input) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int count;
-        while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
-    }
 }
