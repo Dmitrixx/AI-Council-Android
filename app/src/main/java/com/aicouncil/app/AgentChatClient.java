@@ -1,0 +1,154 @@
+package com.aicouncil.app;
+
+import okhttp3.Call;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.ResponseBody;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Непотоковый OpenAI-совместимый клиент с поддержкой tools / tool_calls.
+ * Существующий ChatCompletionsClient не меняется: он по-прежнему обслуживает совет.
+ */
+public final class AgentChatClient {
+    public static final class Reply {
+        /** Сообщение ассистента целиком (content и tool_calls) либо null при ошибке. */
+        public final JSONObject message;
+        public final String finishReason;
+        public final String error;
+        public final boolean cancelled;
+
+        Reply(JSONObject message, String finishReason, String error, boolean cancelled) {
+            this.message = message;
+            this.finishReason = finishReason == null ? "" : finishReason;
+            this.error = error == null ? "" : error;
+            this.cancelled = cancelled;
+        }
+    }
+
+    private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+    private static final int MAX_RESPONSE_BYTES = 2_000_000;
+    private final OkHttpClient http;
+    private final Set<Call> activeCalls = ConcurrentHashMap.newKeySet();
+
+    public AgentChatClient() {
+        http = new OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(150, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(false)
+                .build();
+    }
+
+    public Reply chat(String endpoint, JSONObject body, String model, String apiKey,
+                      boolean sendAuthorization, ChatCompletionsClient.Cancellation cancellation) {
+        String target = normalizeChatEndpoint(endpoint);
+        if (target.isEmpty() || !EndpointPolicy.isAllowedApiBase(endpoint)) {
+            return new Reply(null, "", "Ошибка настроек: облачные API должны использовать HTTPS; HTTP разрешён только локальным адресам.", false);
+        }
+        try {
+            body.put("stream", false);
+        } catch (Exception e) {
+            return new Reply(null, "", "Ошибка запроса: не удалось подготовить JSON.", false);
+        }
+        int retry = 0;
+        while (true) {
+            if (isCancelled(cancellation)) return new Reply(null, "", "", true);
+            Request.Builder builder = new Request.Builder().url(target)
+                    .header("Accept", "application/json")
+                    .post(RequestBody.create(body.toString(), JSON));
+            if (sendAuthorization && apiKey != null && !apiKey.trim().isEmpty()) {
+                builder.header("Authorization", "Bearer " + apiKey.trim());
+            }
+            Call call = http.newCall(builder.build());
+            activeCalls.add(call);
+            try (okhttp3.Response response = call.execute()) {
+                String raw = readLimited(response.body(), MAX_RESPONSE_BYTES);
+                if (isCancelled(cancellation)) return new Reply(null, "", "", true);
+                if (!response.isSuccessful()) {
+                    int code = response.code();
+                    if ((code == 429 || (code >= 500 && code <= 599)) && retry < 2) {
+                        retry++;
+                        if (!sleepBeforeRetry(retry, cancellation)) return new Reply(null, "", "", true);
+                        continue;
+                    }
+                    return new Reply(null, "", ProviderErrorFormatter.formatHttpError(code, raw, model, apiKey), false);
+                }
+                JSONObject json = new JSONObject(raw);
+                JSONArray choices = json.optJSONArray("choices");
+                JSONObject choice = choices == null ? null : choices.optJSONObject(0);
+                JSONObject message = choice == null ? null : choice.optJSONObject("message");
+                if (message == null) {
+                    return new Reply(null, "", "Ошибка API: в ответе нет сообщения ассистента.", false);
+                }
+                return new Reply(message, choice.optString("finish_reason", ""), "", false);
+            } catch (IOException io) {
+                if (isCancelled(cancellation) || call.isCanceled()) return new Reply(null, "", "", true);
+                return new Reply(null, "", "Ошибка запроса: " + io.getClass().getSimpleName()
+                        + (io.getMessage() == null ? "" : " — " + SecretRedactor.redact(io.getMessage(), apiKey))
+                        + "\nПроверьте подключение и доступность модели.", false);
+            } catch (Exception parse) {
+                return new Reply(null, "", "Ошибка API: не удалось разобрать ответ провайдера.", false);
+            } finally {
+                activeCalls.remove(call);
+            }
+        }
+    }
+
+    public void cancelAll() {
+        for (Call call : activeCalls) {
+            try { call.cancel(); } catch (Exception ignored) { }
+        }
+    }
+
+    private static boolean sleepBeforeRetry(int retry, ChatCompletionsClient.Cancellation cancellation) {
+        try {
+            Thread.sleep(retry == 1 ? 450L : 1000L);
+            return !isCancelled(cancellation);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static boolean isCancelled(ChatCompletionsClient.Cancellation cancellation) {
+        return Thread.currentThread().isInterrupted() || cancellation != null && cancellation.isCancelled();
+    }
+
+    private static String normalizeChatEndpoint(String endpoint) {
+        if (endpoint == null || endpoint.trim().isEmpty()) return "";
+        String target = endpoint.trim();
+        while (target.endsWith("/")) target = target.substring(0, target.length() - 1);
+        try {
+            java.net.URL parsed = new java.net.URL(target);
+            if (!parsed.getPath().endsWith("/chat/completions")) target += "/chat/completions";
+            return target;
+        } catch (Exception ignored) { return ""; }
+    }
+
+    private static String readLimited(ResponseBody body, int maximumBytes) throws IOException {
+        if (body == null) return "";
+        try (InputStream input = body.byteStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int total = 0;
+            int count;
+            while (total < maximumBytes && (count = input.read(buffer, 0, Math.min(buffer.length, maximumBytes - total))) != -1) {
+                bytes.write(buffer, 0, count);
+                total += count;
+            }
+            return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+}

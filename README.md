@@ -1,3 +1,7 @@
+# AI Council 4.0.1
+
+The agent's MCP calls now require explicit user approval even when a remote server advertises `readOnlyHint`; in-flight MCP requests are cancellable, and mismatched JSON-RPC IDs or oversized responses are rejected. GitHub Actions now runs the agent JVM tests and explicitly enables the emulator's software CPU mode on Linux runners without KVM. Version: `4.0.1` / versionCode `269`.
+
 # AI Council 4.0.0
 
 The local council now ranks open frame gaps and names a single highest-leverage next observation instead of treating every caveat as equal. A verdict that closes without that observation, or without marking it unknown, stays a hypothesis. Naming the gap is not itself an error. The same note is injected before the models speak and shown again on the result. Version matches Gradle: `4.0.0` / versionCode `268`.
