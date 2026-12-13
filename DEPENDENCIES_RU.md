@@ -3,7 +3,7 @@
 ## Android build toolchain
 
 - Android Gradle Plugin 9.4.0; Gradle 9.6.0; JDK 21 в CI.
-- compileSdk 37.0; minSdk 23; targetSdk 36.
+- compileSdk 37.2 (Android 17 QPR2); minSdk 23; targetSdk 36.
 - Java source/bytecode target 11, согласованный с Kotlin/Compose bytecode target 11.
 - Compose Compiler Gradle Plugin 2.4.10, implementation dependency resolved from Maven Central.
 - Jetpack Compose BOM 2026.12.00; Material 3.

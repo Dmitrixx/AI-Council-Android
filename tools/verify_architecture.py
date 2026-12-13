@@ -24,7 +24,7 @@ executor_script = (ROOT / ".github/scripts/apply_runtime_architecture.py").read_
 activity = ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java"
 
 check("complete MainActivity is checked into the repository", activity.is_file() and activity.stat().st_size > 100000)
-check("compileSdk 37 and Kotlin Compose are enabled", "compileSdk 37" in gradle and "enableKotlin = true" in gradle and "compose true" in gradle)
+check("compileSdk 37.2 and Kotlin Compose are enabled", "version = release(37)" in gradle and "minorApiLevel = 2" in gradle and "enableKotlin = true" in gradle and "compose true" in gradle)
 check("Java and Kotlin bytecode targets are aligned to 11", "sourceCompatibility JavaVersion.VERSION_11" in gradle and "targetCompatibility JavaVersion.VERSION_11" in gradle)
 check("Compose compiler implementation is resolved from Maven Central", "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.10" in gradle and "apply plugin: 'org.jetbrains.kotlin.plugin.compose'" in gradle)
 check("Material 3 and current Compose BOM are enabled", "androidx.compose.material3:material3" in gradle and "compose-bom:2026.12.00" in gradle)
@@ -50,7 +50,7 @@ check("Compose dashboard is the single launcher", launchers == [".ui.dashboard.C
 check("AgentActivity is internal and has no second launcher", ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false" and not activities[".AgentActivity"].findall("intent-filter"))
 check("full council and agent screens remain registered internally", ".MainActivity" in activities and activities[".MainActivity"].attrib.get(android_ns + "exported") == "false" and ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false")
 check("council, search, IO and Room storage methods are defined and wired", all(("ExecutorService " + name + "()") in executors for name in ("background", "council", "search", "io", "storage")) and all(marker in executor_script for marker in ("AppExecutors.council()", "AppExecutors.search()", "AppExecutors.io()")))
-check("workflow installs Android API 37.0 package", "platforms;android-37.0" in workflow)
+check("workflow installs Android API 37.2 extension 25 package", "platforms;android-37.2-ext25" in workflow)
 check("workflow applies the executor split", "apply_runtime_architecture.py" in workflow)
 check("MainActivity validator has no network fallback", "urllib" not in restore and "raw.githubusercontent.com" not in restore)
 check("workflow has UI-test diagnostics artifact", "android-ui-diagnostics-" in workflow)
