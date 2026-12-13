@@ -6,7 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,7 +33,7 @@ class WorkspacePreferencesPersistenceTest {
         val prefs = preferences()
         prefs.edit().clear()
             .putString("draftPrompt", "Ранее сохранённая задача")
-            .putInt("mode", 4)
+            .putString("draftMode", "4")
             .putBoolean("webSearchEnabled", true)
             .putBoolean("localOnlyMode", true)
             .putString("appTheme", "light")
@@ -46,6 +46,22 @@ class WorkspacePreferencesPersistenceTest {
             composeRule.onNodeWithTag("workspace.mode.4").assertIsSelected()
             composeRule.onNodeWithTag("workspace.webSearch").assertIsNotEnabled()
             composeRule.onNodeWithText("Заблокирован локальным режимом").assertIsDisplayed()
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test
+    fun acceptsLegacyIntegerDraftMode() {
+        val prefs = preferences()
+        prefs.edit().clear()
+            .putInt("draftMode", 2)
+            .putBoolean("localOnlyMode", false)
+            .commit()
+
+        val scenario = ActivityScenario.launch(ComposeDashboardActivity::class.java)
+        try {
+            composeRule.onNodeWithTag("workspace.mode.2").assertIsSelected()
         } finally {
             scenario.close()
         }

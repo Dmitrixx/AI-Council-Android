@@ -50,7 +50,9 @@ private data class WorkspacePalette(
     val statusBackground: Color,
     val statusStroke: Color,
     val disabled: Color,
-    val disabledInk: Color
+    val disabledInk: Color,
+    val roleBlue: Color,
+    val roleAmber: Color
 )
 
 private val DarkPalette = WorkspacePalette(
@@ -67,7 +69,9 @@ private val DarkPalette = WorkspacePalette(
     statusBackground = Color(0xFF16362F),
     statusStroke = Color(0xFF2D6656),
     disabled = Color(0xFF34434D),
-    disabledInk = Color(0xFF93A3AE)
+    disabledInk = Color(0xFF93A3AE),
+    roleBlue = Color(0xFF8DB8FF),
+    roleAmber = Color(0xFFFFC27A)
 )
 
 private val LightPalette = WorkspacePalette(
@@ -84,7 +88,9 @@ private val LightPalette = WorkspacePalette(
     statusBackground = Color(0xFFE5F5F1),
     statusStroke = Color(0xFFB7DCD5),
     disabled = Color(0xFFE1E7EF),
-    disabledInk = Color(0xFF68778B)
+    disabledInk = Color(0xFF68778B),
+    roleBlue = Color(0xFF275BAB),
+    roleAmber = Color(0xFF8D5200)
 )
 
 private val LocalWorkspacePalette = staticCompositionLocalOf { DarkPalette }
@@ -336,6 +342,7 @@ private fun WorkspaceScreen(
     ) { bars ->
         Column(
             Modifier.fillMaxSize()
+                .statusBarsPadding()
                 .imePadding()
                 .padding(top = bars.calculateTopPadding())
                 .padding(bottom = bars.calculateBottomPadding())
@@ -528,8 +535,8 @@ private fun WorkspaceScreen(
                     RoleCard(Modifier.weight(1f), "02", "Независимый", "Проверяет отдельно", palette.secondary)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    RoleCard(Modifier.weight(1f), "03", "Аудитор", "Ищет ошибки и пробелы", Color(0xFF4382C9))
-                    RoleCard(Modifier.weight(1f), "04", "Координатор", "Сводит ответы", Color(0xFFB87824))
+                    RoleCard(Modifier.weight(1f), "03", "Аудитор", "Ищет ошибки и пробелы", palette.roleBlue)
+                    RoleCard(Modifier.weight(1f), "04", "Координатор", "Сводит ответы", palette.roleAmber)
                 }
             }
 
