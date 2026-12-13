@@ -2578,7 +2578,7 @@ public class MainActivity extends Activity {
                         // Keep a bounded conversation to avoid excessive API payloads.
                         while (currentDialogue.length() > 22) currentDialogue.remove(0);
                     } catch (Exception ignored) {}
-                    showHistory(); setStatus("Уточнение добавлено · " + Math.max(0,(System.currentTimeMillis()-started)/1000) + " сек.", TEAL);
+                    setStatus("Уточнение добавлено · " + Math.max(0,(System.currentTimeMillis()-started)/1000) + " сек.", TEAL);
                     followUpInput.setText("");
                 }
                 if (!cancelRequested) {
@@ -2594,6 +2594,7 @@ public class MainActivity extends Activity {
                     persistWorkspaceLatestResult(
                             originalTask, latestFollowUpResult, lastCompletedMode, failed, false
                     );
+                    showHistory();
                 }
                 cancelRequested = false;
             });
