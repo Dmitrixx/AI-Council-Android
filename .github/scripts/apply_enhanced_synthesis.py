@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate coordinator synthesis wiring without fetching a fallback engine."""
+"""Validate the tracked four-slot coordinator synthesis without a network fallback."""
 from pathlib import Path
 import sys
 
@@ -12,13 +12,17 @@ def main() -> int:
     source = ENGINE.read_text(encoding="utf-8")
     if len(source.encode("utf-8")) < 20000:
         raise SystemExit("CouncilExecutionEngine.java is incomplete; external restore is disabled")
-    if "CouncilAnalysisPolicy.buildCoordinatorOpening()" not in source:
-        raise SystemExit("Coordinator opening policy is not integrated; add it to source before building")
-    if "CouncilAnalysisPolicy.coordinatorEvidenceRules()" not in source:
-        raise SystemExit("Coordinator evidence rules are not integrated")
-    if "r.roles[3]" not in source:
-        raise SystemExit("Dedicated fourth-slot coordinator is missing")
-    print("Coordinator synthesis integration verified; no network fallback was used")
+    required = (
+        "CouncilAnalysisPolicy.buildCoordinatorOpening()",
+        "SynthesisProtocol.coordinatorBlock(",
+        "StructuredClaimPolicy",
+        "r.endpoints[3]",
+        "r.roles[3]"
+    )
+    missing = [marker for marker in required if marker not in source]
+    if missing:
+        raise SystemExit("Four-slot coordinator synthesis is incomplete: " + ", ".join(missing))
+    print("Coordinator opening, synthesis protocol and dedicated fourth slot verified; no network fallback used")
     return 0
 
 if __name__ == "__main__":
