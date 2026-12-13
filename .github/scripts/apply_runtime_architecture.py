@@ -55,6 +55,7 @@ def main() -> int:
         "                    pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);\n"
         "                    councilWorkers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);\n"
         "                    searchWorkers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);\n"
+        "                    ioPool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);\n"
         "                    storeToClose.close();\n"
         "                } catch (Exception ignored) { }\n"
         "            }, \"aicouncil-store-close\");\n"
