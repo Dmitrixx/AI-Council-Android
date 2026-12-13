@@ -1,7 +1,19 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // Resolve the Kotlin Compose compiler implementation directly from Maven Central.
+        classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.10'
+    }
+}
+
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.plugin.compose'
 }
+
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 android {
     namespace 'com.aicouncil.app'
