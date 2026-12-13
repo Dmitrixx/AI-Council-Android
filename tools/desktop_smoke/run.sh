@@ -14,6 +14,9 @@ find "$ROOT/app/src/main/java" "$ROOT/tools/desktop_smoke/src" -name '*.java' \
   ! -name 'CouncilShell.java' \
   ! -name 'ChipFlowLayout.java' \
   ! -name 'LocalDataStore.java' \
+  ! -name 'LocalPayloadEntity.java' \
+  ! -name 'LocalPayloadDao.java' \
+  ! -name 'LocalCouncilDatabase.java' \
   ! -name 'ChatCompletionsClient.java' \
   ! -name 'Agent*.java' \
   ! -name 'McpClient.java' \

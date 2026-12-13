@@ -5,8 +5,8 @@ import android.widget.Button;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.rule.ActivityTestRule;
+import androidx.test.platform.app.InstrumentationRegistry;
 
-import org.junit.Ignore;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -24,21 +24,12 @@ import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 
-/**
- * UI smoke tests.
- *
- * The two legacy tests below target the full council screen (bottom navigation tabs and a stop
- * button). The current MainActivity is only a launch shell with one task field, so they are
- * @Ignore'd until the full screen is restored; remove @Ignore then. The shell test at the end
- * checks what the current screen really does.
- */
 @RunWith(AndroidJUnit4.class)
 public class NavigationAndCancellationSmokeTest {
     @Rule
     public final ActivityTestRule<MainActivity> activityRule =
             new ActivityTestRule<>(MainActivity.class);
 
-    @Ignore("Needs the full council screen (tabs); MainActivity is currently a launch shell.")
     @Test
     public void opensAllThreeMainTabsAndUpdatesAccessibleSelection() {
         onView(withContentDescription(anyOf(
@@ -60,10 +51,23 @@ public class NavigationAndCancellationSmokeTest {
         onView(withContentDescription("Выбран раздел: Штаб")).check(matches(isDisplayed()));
     }
 
-    @Ignore("Needs the full council screen (stop button); MainActivity is currently a launch shell.")
     @Test
-    public void stopButtonSignalsUserCancellationAndDisablesRepeatTap() throws Throwable {
-        activityRule.runOnUiThread(() -> {
+    public void workspaceShowsBrandAndAccessibleProgressAndSelectedMode() {
+        onView(withText("Ваш ИИ-штаб")).check(matches(isDisplayed()));
+        onView(withContentDescription("Логотип AI Council")).check(matches(isDisplayed()));
+        onView(withContentDescription("AI Council готова принять задачу")).check(matches(isDisplayed()));
+        onView(withContentDescription("Прогресс выполнения задачи")).check(matches(isDisplayed()));
+        onView(withContentDescription(anyOf(
+                is("Быстрый, выбран режим"),
+                is("Совет, выбран режим"),
+                is("Проверка, выбран режим"),
+                is("Разбор, выбран режим"),
+                is("Авто, выбран режим")))).check(matches(isDisplayed()));
+    }
+
+    @Test
+    public void stopButtonSignalsUserCancellationAndDisablesRepeatTap() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             try {
                 Field working = MainActivity.class.getDeclaredField("working");
                 working.setAccessible(true);
@@ -83,11 +87,5 @@ public class NavigationAndCancellationSmokeTest {
         onView(withText("Остановить")).check(matches(isDisplayed())).perform(click());
         onView(withText("■  Остановка запрошена…")).check(matches(isDisplayed()));
         onView(withText("Остановить")).check(matches(not(isEnabled())));
-    }
-
-    @Test
-    public void launchShellAsksForATaskWhenFieldIsEmpty() {
-        onView(withText("Проверить локально")).check(matches(isDisplayed())).perform(click());
-        onView(withText("Введите задачу.")).check(matches(isDisplayed()));
     }
 }

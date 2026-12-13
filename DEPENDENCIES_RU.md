@@ -1,7 +1,7 @@
 # Зависимости AI Council 2.0.0
 
 - Android Gradle Plugin 9.4.0
-- compileSdk 36, minSdk 23, targetSdk 36
+- compileSdk 37, minSdk 23, targetSdk 36
 - Java 8 для исходного кода приложения
 - `com.tom-roush:pdfbox-android:2.0.27.0` — локальное извлечение текстового слоя PDF
 - `com.google.mlkit:text-recognition:16.0.1` — OCR латинского письма

@@ -1,3 +1,14 @@
+# 4.2.0 — архитектурный переход, Room и единая навигация
+
+- Полноценный MainActivity сохранён как отслеживаемый исходный файл; сборка больше не скачивает скрытый UI-снимок.
+- Compose + Material 3 dashboard стал единым launcher. AgentActivity открывается из общей навигации; отдельная launcher-иконка агента удалена.
+- Room открывает существующую БД aicouncil_local_data.db и таблицу local_payload с теми же колонками; старые JSON payloads и история сохраняются.
+- SharedPreferences migration ограничена allow-list пользовательских черновиков и не копирует API keys, URL и токены.
+- Дисковые операции Room сериализованы на storage executor; добавлены bounded named executors для background, council и search.
+- Добавлены instrumentation tests совместимости старой SQLite-схемы, миграции настроек и Compose dashboard.
+- Сборка отказывается восстанавливать MainActivity или CouncilExecutionEngine из внешнего raw GitHub URL.
+- Версия: 4.2.0 / versionCode 271.
+
 # 4.0.1 — надёжнее MCP и CI
 
 - Все MCP-инструменты требуют явного подтверждения пользователя: `readOnlyHint` от внешнего сервера считается только подсказкой и не используется как разрешение на выполнение.
