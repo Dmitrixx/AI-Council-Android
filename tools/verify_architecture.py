@@ -73,6 +73,19 @@ check("MainActivity consumes Compose task/mode/search/import extras", all(marker
 check("workspace hand-off instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceIntentHandoffTest.java").is_file())
 check("Compose semantics test targets the task-first screen", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file() and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").read_text(encoding="utf-8") for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет")))
 
+
+workspace_main = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"
+workspace = workspace_main.read_text(encoding="utf-8") if workspace_main.is_file() else ""
+check("Compose restores and persists draft/mode/search preferences", all(marker in workspace for marker in ('getSharedPreferences("settings"', 'putString("draftPrompt"', 'putInt("mode"', 'putBoolean("webSearchEnabled"'))))
+check("legacy draftMode Int and String values are both handled", "settings.getInt(\"draftMode\"" in workspace and "settings.getString(\"draftMode\"" in workspace and "ClassCastException" in workspace)
+check("workspace respects strict local-only search policy", "enabled = !localOnlyMode" in workspace and "webSearch = !localOnlyMode" in workspace)
+check("workspace follows saved/system light and dark theme", "UiThemePolicy.useLightTheme" in workspace and "lightColorScheme(" in workspace and "darkColorScheme(" in workspace)
+check("configured provider status is based on saved endpoint/model pairs", '"url$index"' in workspace and '"model$index"' in workspace and '"МОДЕЛИ $configuredProviders/4"' in workspace)
+check("MainActivity restores the latest Compose draft before Room fallback", 'prefs.getString("draftPrompt", null)' in main_source and 'dataStore.getString("draftPrompt", "")' in main_source)
+check("MainActivity mirrors drafts and mode to the shared preference contract", all(marker in main_source for marker in ('.putString("draftPrompt", savedPrompt)', '.putString("draftFollowUp", savedFollowUp)', '.putInt("mode", savedMode)')))
+check("workspace preference and privacy regression tests exist", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspacePreferencesPersistenceTest.kt").is_file())
+check("Compose task, mode and run controls expose stable accessibility test tags", all(marker in workspace for marker in ('testTag("workspace.taskInput")', 'testTag("workspace.mode.$index")', 'testTag("workspace.run")')))
+
 if errors:
     print("Architecture verification failed: %d checks" % len(errors))
     sys.exit(1)

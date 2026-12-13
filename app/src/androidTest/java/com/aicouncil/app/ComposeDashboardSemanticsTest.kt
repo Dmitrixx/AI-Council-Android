@@ -1,7 +1,9 @@
 package com.aicouncil.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aicouncil.app.ui.dashboard.ComposeDashboardActivity
@@ -23,6 +25,8 @@ class ComposeDashboardSemanticsTest {
         composeRule.onNodeWithText("Запустить совет  →").assertIsDisplayed()
         composeRule.onNodeWithText("Материалы").assertIsDisplayed()
         composeRule.onNodeWithText("Веб-поиск").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace.taskInput").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace.run").assertIsNotEnabled()
     }
 
     @Test

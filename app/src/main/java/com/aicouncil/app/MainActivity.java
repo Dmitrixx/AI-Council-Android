@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private Spinner themeSpinner;
     private static final String KEY_ALIAS = "AICouncilKeyV4";
     private static final String LEARNING_PROFILE_KEY = "adaptive_learning_profile_v1";
-    private static final String APP_VERSION = "4.2.1";
+    private static final String APP_VERSION = "4.2.2";
     private static final int REQUEST_SAVE_TEXT = 1401;
     private static final int REQUEST_SAVE_BACKUP = 1402;
     private static final int REQUEST_SAVE_MARKDOWN = 1408;
@@ -1050,12 +1050,20 @@ public class MainActivity extends Activity {
                 output.setVisibility(state.getBoolean("ui.outputVisible", false) ? View.VISIBLE : View.GONE);
             }
         } else {
-            prompt.setText(dataStore.getString("draftPrompt", ""));
-            followUpInput.setText(dataStore.getString("draftFollowUp", ""));
+            // Compose workspace and the legacy screen share one draft contract.
+            // SharedPreferences is the latest UI snapshot; Room remains the durable
+            // history/projects store and the fallback for older installs.
+            String savedPrompt = prefs.getString("draftPrompt", null);
+            String savedFollowUp = prefs.getString("draftFollowUp", null);
+            prompt.setText(savedPrompt != null ? savedPrompt : dataStore.getString("draftPrompt", ""));
+            followUpInput.setText(savedFollowUp != null ? savedFollowUp : dataStore.getString("draftFollowUp", ""));
             webSearchEnabled.setChecked(!(localOnlyMode != null && localOnlyMode.isChecked())
                     && prefs.getBoolean("webSearchEnabled", false));
             if (webContextModeSpinner != null) webContextModeSpinner.setSelection(Math.max(0, Math.min(WEB_CONTEXT_MODES.length - 1, prefs.getInt("webContextMode", 2))));
-            modeSpinner.setSelection(Math.max(0, Math.min(MODES.length - 1, dataStore.getInt("draftMode", 0))));
+            int storedMode = prefs.contains("mode")
+                    ? prefs.getInt("mode", 1)
+                    : dataStore.getInt("draftMode", 1);
+            modeSpinner.setSelection(Math.max(0, Math.min(MODES.length - 1, storedMode)));
         }
     }
 
@@ -1084,10 +1092,17 @@ public class MainActivity extends Activity {
 
     private void persistDraftNow() {
         if (prefs == null || prompt == null || followUpInput == null) return;
-        dataStore.putString("draftPrompt", limitText(prompt.getText().toString(), 100000));
-        dataStore.putString("draftFollowUp", limitText(followUpInput.getText().toString(), 10000));
-        dataStore.putString("draftMode", String.valueOf(modeSpinner == null ? 0 : modeSpinner.getSelectedItemPosition()));
+        String savedPrompt = limitText(prompt.getText().toString(), 100000);
+        String savedFollowUp = limitText(followUpInput.getText().toString(), 10000);
+        int savedMode = modeSpinner == null ? prefs.getInt("mode", 1) : modeSpinner.getSelectedItemPosition();
+        dataStore.putString("draftPrompt", savedPrompt);
+        dataStore.putString("draftFollowUp", savedFollowUp);
+        dataStore.putString("draftMode", String.valueOf(savedMode));
         prefs.edit()
+            .putString("draftPrompt", savedPrompt)
+            .putString("draftFollowUp", savedFollowUp)
+            .putString("draftMode", String.valueOf(savedMode))
+            .putInt("mode", savedMode)
             .putBoolean("webSearchEnabled", webSearchEnabled != null && webSearchEnabled.isChecked())
             .putInt("webContextMode", webContextModeSpinner == null ? 2 : webContextModeSpinner.getSelectedItemPosition())
             .apply();
