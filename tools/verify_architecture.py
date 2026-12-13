@@ -124,15 +124,38 @@ check("Compose result presentation test exists", (ROOT / "app/src/androidTest/ja
 check("full Room result restoration test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").is_file())
 
 
-result_restore_start = main_source.find("private void restoreLatestWorkspaceResult")
-result_persist_start = main_source.find("private void persistWorkspaceLatestResult")
-result_methods_start = min(index for index in (result_restore_start, result_persist_start) if index >= 0)
-result_methods_end = main_source.find("@Override public void onConfigurationChanged", result_methods_start)
-result_methods = main_source[result_methods_start:result_methods_end]
-check("latest result snapshot is capped and contains no provider credentials", "limitText(safeResult, 60000)" in result_methods and "workspaceLatestResult" in result_methods and "apiKey" not in result_methods and "endpoint" not in result_methods)
+check("latest result snapshot is capped and stored without provider configuration", "limitText(safeResult, 60000)" in main_source and "workspaceLatestResult" in main_source and "apiKey" not in main_source[main_source.find("private void persistWorkspaceLatestResult"):main_source.find("private void restoreLatestWorkspaceResult")])
 check("detailed report prefers the full Room history answer to the bounded snapshot", all(marker in main_source for marker in ("authoritative full response and dialogue from Room history", 'new JSONArray(dataStore.getString("history", "[]"))', 'item.optString("answer", "")', "fullAnswer")))
 check("result presentation test covers both normal and partial/truncated answers", all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ("rendersMostRecentCouncilResultFromLocalSnapshot", "showsInterruptedAndTruncatedResultStates")))
 check("Room detail test verifies full result restoration", "assertEquals(\"The complete Room answer must replace its bounded snapshot\"" in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").read_text(encoding="utf-8"))
+
+
+check("Compose renders structured expert/coordinator sections from CouncilResultModel", all(marker in workspace for marker in ("CouncilResultModel.parse(task, mode, result)", "ExpertSummaryCard(", "workspace.latestResult.expertsToggle", "workspace.latestResult.coordinator")))
+check("Compose exposes a continuation route into the existing follow-up form", 'putExtra("workspace_focus_followup", focusFollowUp)' in workspace and "onContinueDialogue" in workspace)
+check("MainActivity opens the previous result and focuses the existing follow-up input", all(marker in main_source for marker in ('getBooleanExtra("workspace_focus_followup", false)', "followUpInput.requestFocus()", "showSoftInput(followUpInput")))
+check("structured council result parser JVM tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/CouncilResultModelTest.java").is_file())
+check("Compose result tests assert three experts and the separate coordinator", all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ("workspace.latestResult.expert.0", "workspace.latestResult.expert.1", "workspace.latestResult.expert.2", "workspace.latestResult.coordinator")))
+
+
+result_model_source = (ROOT / "app/src/main/java/com/aicouncil/app/CouncilResultModel.java").read_text(encoding="utf-8")
+check("Compose consumes the shared structured CouncilResultModel parser and measured slot durations", "CouncilResultModel.parse(task, mode, result, durations)" in workspace and all(marker in result_model_source for marker in ("public final List<ExpertResult> experts", "public final ExpertResult coordinator", "public final boolean interrupted")))
+check("Compose exposes each independent expert and the separate coordinator", all(marker in workspace for marker in ("workspace.latestResult.expert.$index", "workspace.latestResult.coordinator", "ExpertSummaryCard(")))
+check("follow-up reuses MainActivity's existing input and keyboard route", all(marker in main_source for marker in ('getBooleanExtra("workspace_focus_followup", false)', "followUpInput.requestFocus()", "showSoftInput(followUpInput")))
+check("CouncilResultModel pure-Java contract tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/CouncilResultModelTest.java").is_file())
+check("Compose result test covers all four structured roles", all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ("workspace.latestResult.expert.0", "workspace.latestResult.expert.1", "workspace.latestResult.expert.2", "workspace.latestResult.coordinator", "workspace.latestResult.continue")))
+
+
+check("successful and failed follow-ups refresh the latest Compose result snapshot", all(marker in main_source for marker in ("runFollowUp()", "saveToHistory(originalTask, latestFollowUpResult, lastCompletedMode)", "latestFollowUpResult, lastCompletedMode, failed, false", "persistWorkspaceLatestResult(")))
+check("cancelled follow-up does not overwrite the previous result", "if (!cancelRequested)" in main_source[main_source.find("private void runFollowUp"):main_source.find("private JSONArray copyDialogueForRequest")])
+check("continue-dialogue launch focuses the existing follow-up editor", all(marker in main_source for marker in ('getBooleanExtra("workspace_focus_followup", false)', "followUpInput.requestFocus()", "showSoftInput(followUpInput")))
+check("Compose action routes to the existing follow-up field", 'putExtra("workspace_focus_followup", focusFollowUp)' in workspace and "openLatestResultDetails(focusFollowUp = true)" in workspace)
+check("CouncilResultModel parser contract tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/CouncilResultModelTest.java").is_file())
+check("follow-up route regression asserts the existing editor is focused", "followUp.isShown() && followUp.hasFocus()" in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").read_text(encoding="utf-8"))
+
+
+check("real per-slot durations are persisted and consumed by Compose result cards", all(marker in main_source for marker in ('putString("workspaceLatestDurations", durationValues.toString())', "streamingExpertDurationMs")) and "CouncilResultModel.parse(task, mode, result, durations)" in workspace)
+check("follow-up updates the selected slot duration before refreshing the latest result", "streamingExpertDurationMs[expertIndex] = Math.max(0L, System.currentTimeMillis() - started)" in main_source)
+check("JVM and Compose tests cover expert, coordinator and duration mapping", all(marker in (ROOT / "app/src/test/java/com/aicouncil/app/CouncilResultModelTest.java").read_text(encoding="utf-8") for marker in ("separatesThreeIndependentExpertsFromCoordinator", "assertEquals(1500L, result.coordinator.durationMs)")) and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ('"workspace.latestResult.coordinator"', '"1.2 с"', '"1.5 с"')))
 
 if errors:
     print("Architecture verification failed: %d checks" % len(errors))

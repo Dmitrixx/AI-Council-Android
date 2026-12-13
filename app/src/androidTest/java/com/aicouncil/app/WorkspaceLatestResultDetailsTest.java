@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.EditText;
+import android.os.SystemClock;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -69,8 +71,11 @@ public class WorkspaceLatestResultDetailsTest {
         Intent launch = new Intent(context, MainActivity.class);
         launch.putExtra("workspace_screen", 0);
         launch.putExtra("workspace_open_latest_result", true);
+        launch.putExtra("workspace_focus_followup", true);
 
         MainActivity activity = activityRule.launchActivity(launch);
+        SystemClock.sleep(350L);
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             try {
                 Field outputField = MainActivity.class.getDeclaredField("output");
@@ -91,6 +96,12 @@ public class WorkspaceLatestResultDetailsTest {
                 Field modeField = MainActivity.class.getDeclaredField("lastCompletedMode");
                 modeField.setAccessible(true);
                 assertEquals(1, modeField.getInt(activity));
+
+                Field followUpField = MainActivity.class.getDeclaredField("followUpInput");
+                followUpField.setAccessible(true);
+                EditText followUp = (EditText) followUpField.get(activity);
+                assertTrue("Continue-dialogue route must focus the existing follow-up editor",
+                        followUp.isShown() && followUp.hasFocus());
             } catch (ReflectiveOperationException failure) {
                 throw new AssertionError("The detailed report could not be restored", failure);
             }

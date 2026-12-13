@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private Spinner themeSpinner;
     private static final String KEY_ALIAS = "AICouncilKeyV4";
     private static final String LEARNING_PROFILE_KEY = "adaptive_learning_profile_v1";
-    private static final String APP_VERSION = "4.3.0";
+    private static final String APP_VERSION = "4.4.0";
     private static final int REQUEST_SAVE_TEXT = 1401;
     private static final int REQUEST_SAVE_BACKUP = 1402;
     private static final int REQUEST_SAVE_MARKDOWN = 1408;
@@ -200,6 +200,16 @@ public class MainActivity extends Activity {
 
         if (launch.getBooleanExtra("workspace_open_latest_result", false)) {
             restoreLatestWorkspaceResult();
+            if (launch.getBooleanExtra("workspace_focus_followup", false) && followUpInput != null) {
+                followUpInput.postDelayed(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    followUpInput.requestFocus();
+                    android.view.inputmethod.InputMethodManager keyboard =
+                            (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (keyboard != null) keyboard.showSoftInput(followUpInput,
+                            android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                }, 240L);
+            }
             return;
         }
 
@@ -272,6 +282,10 @@ public class MainActivity extends Activity {
         String safeResult = result == null ? "" : result;
         String persistedResult = limitText(safeResult, 60000);
         String dialogue = currentDialogue == null ? "[]" : currentDialogue.toString();
+        JSONArray durationValues = new JSONArray();
+        synchronized (streamingExpertDurationMs) {
+            for (long duration : streamingExpertDurationMs) durationValues.put(duration);
+        }
         prefs.edit()
                 .putString("workspaceLatestTask", limitText(task, 30000))
                 .putString("workspaceLatestResult", persistedResult)
@@ -281,6 +295,7 @@ public class MainActivity extends Activity {
                 .putBoolean("workspaceLatestInterrupted", interrupted)
                 .putBoolean("workspaceLatestTruncated", persistedResult.length() < safeResult.length())
                 .putString("workspaceLatestDialogue", limitText(dialogue, 60000))
+                .putString("workspaceLatestDurations", durationValues.toString())
                 .putBoolean("workspaceLatestFeedbackRecorded", currentFeedbackRecorded)
                 .putBoolean("workspaceLatestFeedbackEligible", currentFeedbackEligible)
                 .apply();
@@ -2563,9 +2578,22 @@ public class MainActivity extends Activity {
                         // Keep a bounded conversation to avoid excessive API payloads.
                         while (currentDialogue.length() > 22) currentDialogue.remove(0);
                     } catch (Exception ignored) {}
-                    saveToHistory(originalTask, combined, lastCompletedMode);
                     showHistory(); setStatus("Уточнение добавлено · " + Math.max(0,(System.currentTimeMillis()-started)/1000) + " сек.", TEAL);
                     followUpInput.setText("");
+                }
+                if (!cancelRequested) {
+                    String latestFollowUpResult = output.getText().toString();
+                    // Both successful and failed follow-ups become an explicit history item,
+                    // so Compose and the detailed report always reopen the same current state.
+                    saveToHistory(originalTask, latestFollowUpResult, lastCompletedMode);
+                    currentFeedbackEligible = !failed && isRateableAnswer(latestFollowUpResult);
+                    updateLearningFeedbackCard();
+                    synchronized (streamingExpertDurationMs) {
+                        streamingExpertDurationMs[expertIndex] = Math.max(0L, System.currentTimeMillis() - started);
+                    }
+                    persistWorkspaceLatestResult(
+                            originalTask, latestFollowUpResult, lastCompletedMode, failed, false
+                    );
                 }
                 cancelRequested = false;
             });

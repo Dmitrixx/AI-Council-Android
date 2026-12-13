@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.aicouncil.app.AgentActivity
+import com.aicouncil.app.CouncilResultModel
 import com.aicouncil.app.MainActivity
 import com.aicouncil.app.UiThemePolicy
 import java.text.DateFormat
@@ -131,6 +132,7 @@ class ComposeDashboardActivity : ComponentActivity() {
     private var latestResultFailed by mutableStateOf(false)
     private var latestResultInterrupted by mutableStateOf(false)
     private var latestResultTruncated by mutableStateOf(false)
+    private var latestResultDurations by mutableStateOf(longArrayOf())
 
     private val saveHandler = Handler(Looper.getMainLooper())
     private val pendingSave = Runnable { persistWorkspaceState() }
@@ -183,6 +185,7 @@ class ComposeDashboardActivity : ComponentActivity() {
                         latestResultFailed = latestResultFailed,
                         latestResultInterrupted = latestResultInterrupted,
                         latestResultTruncated = latestResultTruncated,
+                        latestResultDurations = latestResultDurations,
                         onTaskChange = { value ->
                             workspaceTask = value.take(100000)
                             schedulePersist()
@@ -209,10 +212,10 @@ class ComposeDashboardActivity : ComponentActivity() {
                             })
                         },
                         onOpenLatestResult = {
-                            startActivity(Intent(this, MainActivity::class.java).apply {
-                                putExtra("workspace_screen", 0)
-                                putExtra("workspace_open_latest_result", true)
-                            })
+                            openLatestResultDetails(focusFollowUp = false)
+                        },
+                        onContinueDialogue = {
+                            openLatestResultDetails(focusFollowUp = true)
                         },
                         onCopyLatestResult = { result ->
                             val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
@@ -241,6 +244,15 @@ class ComposeDashboardActivity : ComponentActivity() {
             }
         }
         updateSystemBars()
+    }
+
+    private fun openLatestResultDetails(focusFollowUp: Boolean) {
+        persistWorkspaceState()
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            putExtra("workspace_screen", 0)
+            putExtra("workspace_open_latest_result", true)
+            putExtra("workspace_focus_followup", focusFollowUp)
+        })
     }
 
     override fun onResume() {
@@ -309,6 +321,12 @@ class ComposeDashboardActivity : ComponentActivity() {
         latestResultFailed = settings.getBoolean("workspaceLatestFailed", false)
         latestResultInterrupted = settings.getBoolean("workspaceLatestInterrupted", false)
         latestResultTruncated = settings.getBoolean("workspaceLatestTruncated", false)
+        latestResultDurations = try {
+            val values = org.json.JSONArray(settings.getString("workspaceLatestDurations", "[]") ?: "[]")
+            LongArray(values.length()) { index -> values.optLong(index, -1L) }
+        } catch (invalidDurations: Exception) {
+            longArrayOf()
+        }
 
         val selectedTheme = UiThemePolicy.normalizeMode(
             settings.getString("appTheme", UiThemePolicy.SYSTEM)
@@ -345,12 +363,14 @@ private fun WorkspaceScreen(
     latestResultFailed: Boolean,
     latestResultInterrupted: Boolean,
     latestResultTruncated: Boolean,
+    latestResultDurations: LongArray,
     onTaskChange: (String) -> Unit,
     onModeChange: (Int) -> Unit,
     onWebSearchChange: (Boolean) -> Unit,
     onRun: (String, Int, Boolean) -> Unit,
     onOpenLatestResult: () -> Unit,
     onCopyLatestResult: (String) -> Unit,
+    onContinueDialogue: () -> Unit,
     onImport: () -> Unit,
     onSection: (Int) -> Unit,
     onAgent: () -> Unit
@@ -624,8 +644,10 @@ private fun WorkspaceScreen(
                     failed = latestResultFailed,
                     interrupted = latestResultInterrupted,
                     truncated = latestResultTruncated,
+                    durations = latestResultDurations,
                     onCopy = { onCopyLatestResult(latestResult) },
-                    onOpenDetails = onOpenLatestResult
+                    onOpenDetails = onOpenLatestResult,
+                    onContinueDialogue = onContinueDialogue
                 )
             }
 
@@ -679,11 +701,18 @@ private fun LatestResultCard(
     failed: Boolean,
     interrupted: Boolean,
     truncated: Boolean,
+    durations: LongArray,
     onCopy: () -> Unit,
-    onOpenDetails: () -> Unit
+    onOpenDetails: () -> Unit,
+    onContinueDialogue: () -> Unit
 ) {
     val palette = LocalWorkspacePalette.current
     var expanded by rememberSaveable(completedAt) { mutableStateOf(false) }
+    var showExpertDetails by rememberSaveable(completedAt) { mutableStateOf(false) }
+    val structuredResult = remember(task, result, mode) {
+        CouncilResultModel.parse(task, mode, result, durations)
+    }
+    val roleCount = structuredResult.experts.size + if (structuredResult.coordinator != null) 1 else 0
     val previewLimit = 1500
     val needsExpansion = result.length > previewLimit
     val visibleText = if (expanded || !needsExpansion) result else result.take(previewLimit).trimEnd() + "…"
@@ -770,6 +799,38 @@ private fun LatestResultCard(
                 )
             }
 
+            if (roleCount > 0) {
+                TextButton(
+                    onClick = { showExpertDetails = !showExpertDetails },
+                    modifier = Modifier.testTag("workspace.latestResult.expertsToggle")
+                ) {
+                    Text(
+                        if (showExpertDetails) "Скрыть ответы команды" else "Показать ответы команды · $roleCount",
+                        color = palette.accent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (showExpertDetails) {
+                    Column(
+                        Modifier.testTag("workspace.latestResult.experts"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        structuredResult.experts.forEachIndexed { index, expert ->
+                            ExpertSummaryCard(
+                                expert = expert,
+                                testTag = "workspace.latestResult.expert.$index"
+                            )
+                        }
+                        structuredResult.coordinator?.let { coordinator ->
+                            ExpertSummaryCard(
+                                expert = coordinator,
+                                testTag = "workspace.latestResult.coordinator"
+                            )
+                        }
+                    }
+                }
+            }
+
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -793,7 +854,7 @@ private fun LatestResultCard(
                         contentColor = palette.accentInk
                     )
                 ) {
-                    Text("Подробные ответы", fontWeight = FontWeight.SemiBold)
+                    Text("Отчёт экспертов", fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -804,6 +865,135 @@ private fun LatestResultCard(
                 ) {
                     Text(
                         if (expanded) "Свернуть результат" else "Показать весь итог",
+                        color = palette.accent
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onContinueDialogue,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .testTag("workspace.latestResult.continue"),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, palette.stroke)
+            ) {
+                Text("Продолжить диалог с экспертом", color = palette.text)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpertSummaryCard(
+    expert: CouncilResultModel.ExpertResult,
+    testTag: String
+) {
+    val palette = LocalWorkspacePalette.current
+    var expanded by rememberSaveable(expert.heading, expert.role) { mutableStateOf(false) }
+    val bodyLimit = 650
+    val fullText = expert.text ?: ""
+    val shouldTruncate = fullText.length > bodyLimit
+    val visibleText = if (expanded || !shouldTruncate) fullText else fullText.take(bodyLimit).trimEnd() + "…"
+    val statusLabel = when (expert.status) {
+        "error" -> "Ошибка этапа"
+        "partial" -> "Частичный ответ"
+        "interrupted" -> "Прервано"
+        else -> "Завершено"
+    }
+    val statusColor = when (expert.status) {
+        "error", "interrupted" -> palette.roleAmber
+        "partial" -> palette.roleBlue
+        else -> if (expert.coordinator) palette.secondary else palette.accent
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag(testTag),
+        colors = CardDefaults.cardColors(containerColor = palette.cardRaised),
+        border = BorderStroke(1.dp, palette.stroke),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Text(
+                expert.role ?: "Эксперт",
+                color = if (expert.coordinator) palette.secondary else palette.text,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                expert.heading ?: expert.role ?: "Ответ",
+                color = palette.muted,
+                style = MaterialTheme.typography.labelSmall
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = statusColor.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.3f))
+                ) {
+                    Text(
+                        statusLabel,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        color = statusColor,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (expert.durationMs >= 0L) {
+                    Text(
+                        String.format(java.util.Locale.ROOT, "%.1f с", expert.durationMs / 1000.0),
+                        color = palette.muted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (expert.truncated) {
+                    Text(
+                        "Есть обрезка",
+                        color = palette.roleAmber,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+            SelectionContainer {
+                Text(
+                    visibleText.ifBlank { "Текст этого этапа отсутствует." },
+                    color = palette.text,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (expert.markers.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    expert.markers.forEach { marker ->
+                        Surface(
+                            color = palette.field,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, palette.stroke)
+                        ) {
+                            Text(
+                                marker,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                color = palette.muted,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+            }
+            if (shouldTruncate) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        if (expanded) "Свернуть ответ" else "Развернуть ответ",
                         color = palette.accent
                     )
                 }

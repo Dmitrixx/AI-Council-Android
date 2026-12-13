@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aicouncil.app.ui.dashboard.ComposeDashboardActivity
@@ -22,17 +23,42 @@ class WorkspaceResultPresentationTest {
         InstrumentationRegistry.getInstrumentation().targetContext
             .getSharedPreferences("settings", 0)
 
+    private fun structuredReport() = """
+        ✦ ИИ №1 · Основной эксперт
+
+        Первый эксперт рекомендует вариант А. Он совпадает с исходными ограничениями.
+
+        ────────────────────
+
+        ✦ ИИ №2 · Независимый эксперт
+
+        Независимый эксперт проверил расчёт и подтвердил ключевые предположения.
+
+        ────────────────────
+
+        ✦ ИИ №3 · Аудитор доказательств
+
+        Аудитор отмечает один неизвестный фактор, который нужно проверить.
+
+        ────────────────────
+
+        🏁 ИТОГ КООРДИНАТОРА
+
+        Итоговый вывод: вариант А надёжнее при заданных ограничениях.
+    """.trimIndent()
+
     @Test
-    fun rendersMostRecentCouncilResultFromLocalSnapshot() {
+    fun rendersLatestResultAndStructuredCouncilRoles() {
         val prefs = preferences()
         prefs.edit().clear()
             .putString("workspaceLatestTask", "Сравни два варианта решения")
-            .putString("workspaceLatestResult", "Итоговый вывод: первый вариант надёжнее при заданных ограничениях.")
+            .putString("workspaceLatestResult", structuredReport())
             .putInt("workspaceLatestMode", 1)
             .putLong("workspaceLatestTime", 1765681200000L)
             .putBoolean("workspaceLatestFailed", false)
             .putBoolean("workspaceLatestInterrupted", false)
             .putBoolean("workspaceLatestTruncated", false)
+            .putString("workspaceLatestDurations", "[1200,900,1100,1500]")
             .commit()
 
         val scenario = ActivityScenario.launch(ComposeDashboardActivity::class.java)
@@ -40,11 +66,23 @@ class WorkspaceResultPresentationTest {
             composeRule.onNodeWithTag("workspace.latestResult").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("Последний результат").assertIsDisplayed()
             composeRule.onNodeWithText("Ответ готов").assertIsDisplayed()
-            composeRule.onNodeWithText(
-                "Итоговый вывод: первый вариант надёжнее при заданных ограничениях."
-            ).assertIsDisplayed()
-            composeRule.onNodeWithTag("workspace.latestResult.details").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("Сравни два варианта решения").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("workspace.latestResult.expertsToggle")
+                .performScrollTo()
+                .performClick()
+
+            composeRule.onNodeWithTag("workspace.latestResult.expert.0").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("workspace.latestResult.expert.1").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("workspace.latestResult.expert.2").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("workspace.latestResult.coordinator").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("Основной эксперт").assertIsDisplayed()
+            composeRule.onNodeWithText("Независимый эксперт").assertIsDisplayed()
+            composeRule.onNodeWithText("Аудитор доказательств").assertIsDisplayed()
+            composeRule.onNodeWithText("Координатор").assertIsDisplayed()
+            composeRule.onNodeWithText("1.2 с").assertIsDisplayed()
+            composeRule.onNodeWithText("1.5 с").assertIsDisplayed()
+            composeRule.onNodeWithTag("workspace.latestResult.continue").performScrollTo().assertIsDisplayed()
         } finally {
             scenario.close()
         }
