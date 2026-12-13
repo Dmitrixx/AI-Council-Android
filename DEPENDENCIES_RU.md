@@ -6,9 +6,9 @@
 - compileSdk 37.2 (Android 17 QPR2); minSdk 23; targetSdk 36.
 - Java source/bytecode target 11, согласованный с Kotlin/Compose bytecode target 11.
 - Compose Compiler Gradle Plugin 2.4.10, implementation dependency resolved from Maven Central.
-- Jetpack Compose BOM 2026.12.00; Material 3.
+- Jetpack Compose BOM 2026.09.00: stable Compose Foundation 1.12.1 and Material 3 1.4.0. The later Material 3 1.5.0 ripple artifact requires API 24, so it is deliberately not selected while API 23 support is retained.
 - AndroidX Activity Compose 1.13.0.
-- Room 2.8.5; LocalDataStore открывает прежний файл SQLite и таблицу local_payload, сохраняя имена колонок и JSON payload.
+- Room 2.8.5; LocalDataStore opens the previous SQLite file and local_payload table, preserving column names and JSON payloads.
 - OkHttp 4.12.0, PDFBox-Android 2.0.27.0, ML Kit Text Recognition 16.0.1, Tesseract4Android 4.9.0, ExifInterface 1.4.2.
 
 ## Совместимость приложения

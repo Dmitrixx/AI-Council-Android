@@ -25,9 +25,10 @@ activity = ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java"
 
 check("complete MainActivity is checked into the repository", activity.is_file() and activity.stat().st_size > 100000)
 check("compileSdk 37.2 and Kotlin Compose are enabled", "version = release(37)" in gradle and "minorApiLevel = 2" in gradle and "enableKotlin = true" in gradle and "compose true" in gradle)
+check("minSdk 23 and targetSdk 36 are preserved", "minSdk 23" in gradle and "targetSdk 36" in gradle)
 check("Java and Kotlin bytecode targets are aligned to 11", "sourceCompatibility JavaVersion.VERSION_11" in gradle and "targetCompatibility JavaVersion.VERSION_11" in gradle)
 check("Compose compiler implementation is resolved from Maven Central", "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.10" in gradle and "apply plugin: 'org.jetbrains.kotlin.plugin.compose'" in gradle)
-check("Material 3 and current Compose BOM are enabled", "androidx.compose.material3:material3" in gradle and "compose-bom:2026.12.00" in gradle)
+check("Material 3 uses the minSdk-23 compatible stable BOM", "androidx.compose.material3:material3" in gradle and "compose-bom:2026.09.00" in gradle and "2026.12.00" not in gradle)
 check("Room runtime and Java annotation processor are present", "room-runtime:2.8.5" in gradle and "room-compiler:2.8.5" in gradle)
 entity = ROOT / "app/src/main/java/com/aicouncil/app/data/local/LocalPayloadEntity.java"
 check("Room maps the legacy local_payload table", "LocalCouncilDatabase" in store and entity.is_file() and 'tableName = "local_payload"' in entity.read_text(encoding="utf-8"))

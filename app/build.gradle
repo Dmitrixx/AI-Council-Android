@@ -47,8 +47,9 @@ dependencies {
     implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
     implementation 'androidx.exifinterface:exifinterface:1.4.2'
 
-    implementation platform('androidx.compose:compose-bom:2026.12.00')
-    androidTestImplementation platform('androidx.compose:compose-bom:2026.12.00')
+    // This tested stable BOM keeps Material3 1.4.0 compatible with minSdk 23.
+    implementation platform('androidx.compose:compose-bom:2026.09.00')
+    androidTestImplementation platform('androidx.compose:compose-bom:2026.09.00')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.ui:ui-tooling-preview'
     implementation 'androidx.compose.material3:material3'

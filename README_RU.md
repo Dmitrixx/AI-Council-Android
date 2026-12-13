@@ -16,6 +16,7 @@ AI Council — Android-приложение для работы с нескол�
 - Android API 37.2 для компиляции, minSdk 23, targetSdk 36.
 - Java/Kotlin bytecode target 11; JDK 21 в CI.
 - Gradle 9.6.0, Android Gradle Plugin 9.4.0.
+- Compose BOM 2026.09.00 / Material3 1.4.0 для сохранения поддержки Android 6.0.
 - Debug APK: `gradle assembleDebug`.
 
 Полное описание границ компонентов и миграции — в [README_ARCHITECTURE_RU.md](README_ARCHITECTURE_RU.md).
