@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private Spinner themeSpinner;
     private static final String KEY_ALIAS = "AICouncilKeyV4";
     private static final String LEARNING_PROFILE_KEY = "adaptive_learning_profile_v1";
-    private static final String APP_VERSION = "4.2.0";
+    private static final String APP_VERSION = "4.2.1";
     private static final int REQUEST_SAVE_TEXT = 1401;
     private static final int REQUEST_SAVE_BACKUP = 1402;
     private static final int REQUEST_SAVE_MARKDOWN = 1408;
@@ -134,6 +134,10 @@ public class MainActivity extends Activity {
         ocrModelManager = new OcrModelManager(getFilesDir());
         ocrDocumentProcessor = new OcrDocumentProcessor(getApplicationContext(), ocrModelManager);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        if (state == null && getIntent() != null && getIntent().hasExtra("workspace_screen")) {
+            int requestedScreen = Math.max(0, Math.min(2, getIntent().getIntExtra("workspace_screen", 0)));
+            prefs.edit().putInt("selectedScreen", requestedScreen).remove("ui_restore_scroll_y").apply();
+        }
         dataStore = new LocalDataStore(this);
         dataStore.migrateLegacy(prefs);
         recoverInterruptedTaskIfNeeded();
@@ -146,9 +150,55 @@ public class MainActivity extends Activity {
         applyPalette(lightTheme);
         applySystemChrome();
         buildUi(); loadSettings(); attachProviderStatusListeners(); restoreUiState(state); showHistory(); showProjects();
+        if (state == null) applyWorkspaceLaunchIntent();
         int restoreY = prefs.getInt("ui_restore_scroll_y", -1);
         if (restoreY >= 0 && mainScroll != null) {
             mainScroll.post(() -> { mainScroll.scrollTo(0, restoreY); prefs.edit().remove("ui_restore_scroll_y").apply(); });
+        }
+    }
+
+    /**
+     * Receives the Compose workspace hand-off. The existing execution engine,
+     * provider configuration, privacy checks and streaming result pipeline stay
+     * authoritative; this Activity restores the request into that pipeline.
+     */
+    private void applyWorkspaceLaunchIntent() {
+        android.content.Intent launch = getIntent();
+        if (launch == null) return;
+
+        if (launch.hasExtra("workspace_task")) {
+            String incomingTask = launch.getStringExtra("workspace_task");
+            if (incomingTask != null && prompt != null) {
+                String safeTask = limitText(incomingTask, MAX_TASK_CHARS);
+                prompt.setText(safeTask);
+                prompt.setSelection(prompt.length());
+                scheduleDraftSave();
+                updatePromptCounter();
+            }
+        }
+
+        if (launch.hasExtra("workspace_mode") && modeSpinner != null) {
+            int requestedMode = Math.max(0, Math.min(MODES.length - 1,
+                    launch.getIntExtra("workspace_mode", 1)));
+            modeSpinner.setSelection(requestedMode);
+            prefs.edit().putInt("mode", requestedMode).apply();
+        }
+
+        if (launch.hasExtra("workspace_web_search") && webSearchEnabled != null) {
+            boolean enabled = launch.getBooleanExtra("workspace_web_search", false);
+            if (localOnlyMode != null && localOnlyMode.isChecked()) enabled = false;
+            webSearchEnabled.setChecked(enabled);
+            prefs.edit().putBoolean("webSearchEnabled", enabled).apply();
+        }
+
+        if (launch.getBooleanExtra("workspace_open_import", false)) {
+            if (prompt != null) prompt.postDelayed(this::showImportSheet, 180L);
+            return;
+        }
+
+        if (launch.getBooleanExtra("workspace_auto_run", false)
+                && prompt != null && prompt.length() > 0) {
+            prompt.postDelayed(this::runCouncil, 220L);
         }
     }
 

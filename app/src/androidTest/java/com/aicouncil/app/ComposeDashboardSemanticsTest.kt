@@ -15,11 +15,22 @@ class ComposeDashboardSemanticsTest {
     val composeRule = createAndroidComposeRule<ComposeDashboardActivity>()
 
     @Test
-    fun dashboardExposesMainRoutesAndCouncilRoles() {
-        composeRule.onNodeWithText("Ваш ИИ-штаб").assertIsDisplayed()
-        composeRule.onNodeWithText("Состав совета").assertIsDisplayed()
-        composeRule.onNodeWithText("Работа с материалами").assertIsDisplayed()
-        composeRule.onNodeWithText("Перейти к задаче").assertIsDisplayed()
-        composeRule.onNodeWithText("Агент").assertIsDisplayed()
+    fun workspaceStartsWithTaskEditorAndAnalysisControls() {
+        composeRule.onNodeWithText("Рабочее пространство").assertIsDisplayed()
+        composeRule.onNodeWithText("ВАША ЗАДАЧА").assertIsDisplayed()
+        composeRule.onNodeWithText("РЕЖИМ АНАЛИЗА").assertIsDisplayed()
+        composeRule.onNodeWithText("Состав команды").assertIsDisplayed()
+        composeRule.onNodeWithText("Запустить совет  →").assertIsDisplayed()
+        composeRule.onNodeWithText("Материалы").assertIsDisplayed()
+        composeRule.onNodeWithText("Веб-поиск").assertIsDisplayed()
+    }
+
+    @Test
+    fun fiveAnalysisModesAreVisible() {
+        composeRule.onNodeWithText("Быстрый").assertIsDisplayed()
+        composeRule.onNodeWithText("Совет").assertIsDisplayed()
+        composeRule.onNodeWithText("Проверка").assertIsDisplayed()
+        composeRule.onNodeWithText("Разбор").assertIsDisplayed()
+        composeRule.onNodeWithText("Авто").assertIsDisplayed()
     }
 }

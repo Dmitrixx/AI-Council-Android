@@ -1,4 +1,4 @@
-# Зависимости AI Council 4.2.0
+# Зависимости AI Council 4.2.1
 
 ## Android build toolchain
 
@@ -17,3 +17,10 @@
 - Повышение bytecode target до Java 11 нужно для совместимости с Compose libraries. Это compile-time target, а не повышение minSdk или targetSdk.
 - Java-код основного приложения не требует Java 11 runtime API; Android D8/R8 преобразует байткод под поддерживаемые Android API.
 - Локальные OCR-модели остаются отдельными скачиваемыми данными; веса LLM в APK не добавлены.
+
+
+## Главный экран 4.2.1
+
+- Главная точка входа — Compose + Material 3 task-first workspace; Compose BOM остаётся 2026.09.00, Material 3 1.4.0, чтобы не терять Android API 23.
+- Compose передаёт `workspace_task`, `workspace_mode`, `workspace_web_search` и `workspace_auto_run` существующей MainActivity. Импорт использует старый OCR pipeline, история и настройки — старые функциональные разделы.
+- UI hand-off и видимость основных контролов проверяются Android instrumentation tests.

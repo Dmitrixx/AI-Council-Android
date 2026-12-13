@@ -60,6 +60,19 @@ check("Room migration regression test exists", (ROOT / "app/src/androidTest/java
 check("Compose semantics test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file())
 check("serial IO executor smoke test exists", (ROOT / "tools/desktop_smoke/src/com/aicouncil/app/AppExecutorsSmokeTest.java").is_file())
 
+
+compose_path = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"
+compose = compose_path.read_text(encoding="utf-8") if compose_path.is_file() else ""
+check("Compose launcher opens the task-first workspace", all(marker in compose for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет", "Состав команды")))
+check("all five analysis modes remain visible", all(marker in compose for marker in ("Быстрый", "Совет", "Проверка", "Разбор", "Авто")))
+check("main CTA hands task, selected mode and auto-run to MainActivity", all(marker in compose for marker in ('putExtra("workspace_task"', 'putExtra("workspace_mode"', 'putExtra("workspace_auto_run", true)')))
+check("web-search setting is handed to the existing request flow", 'putExtra("workspace_web_search", web)' in compose)
+check("material import opens the existing OCR screen", 'putExtra("workspace_open_import", true)' in compose and "showImportSheet" in (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java").read_text(encoding="utf-8"))
+main_source = (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java").read_text(encoding="utf-8")
+check("MainActivity consumes Compose task/mode/search/import extras", all(marker in main_source for marker in ('hasExtra("workspace_task")', 'hasExtra("workspace_mode")', 'hasExtra("workspace_web_search")', 'workspace_auto_run')))
+check("workspace hand-off instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceIntentHandoffTest.java").is_file())
+check("Compose semantics test targets the task-first screen", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file() and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").read_text(encoding="utf-8") for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет")))
+
 if errors:
     print("Architecture verification failed: %d checks" % len(errors))
     sys.exit(1)
