@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private Spinner themeSpinner;
     private static final String KEY_ALIAS = "AICouncilKeyV4";
     private static final String LEARNING_PROFILE_KEY = "adaptive_learning_profile_v1";
-    private static final String APP_VERSION = "4.4.0";
+    private static final String APP_VERSION = "4.3.0";
     private static final int REQUEST_SAVE_TEXT = 1401;
     private static final int REQUEST_SAVE_BACKUP = 1402;
     private static final int REQUEST_SAVE_MARKDOWN = 1408;
@@ -200,16 +200,6 @@ public class MainActivity extends Activity {
 
         if (launch.getBooleanExtra("workspace_open_latest_result", false)) {
             restoreLatestWorkspaceResult();
-            if (launch.getBooleanExtra("workspace_focus_followup", false) && followUpInput != null) {
-                followUpInput.postDelayed(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    followUpInput.requestFocus();
-                    android.view.inputmethod.InputMethodManager keyboard =
-                            (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (keyboard != null) keyboard.showSoftInput(followUpInput,
-                            android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-                }, 240L);
-            }
             return;
         }
 
@@ -282,10 +272,6 @@ public class MainActivity extends Activity {
         String safeResult = result == null ? "" : result;
         String persistedResult = limitText(safeResult, 60000);
         String dialogue = currentDialogue == null ? "[]" : currentDialogue.toString();
-        JSONArray durationValues = new JSONArray();
-        synchronized (streamingExpertDurationMs) {
-            for (long duration : streamingExpertDurationMs) durationValues.put(duration);
-        }
         prefs.edit()
                 .putString("workspaceLatestTask", limitText(task, 30000))
                 .putString("workspaceLatestResult", persistedResult)
@@ -295,7 +281,6 @@ public class MainActivity extends Activity {
                 .putBoolean("workspaceLatestInterrupted", interrupted)
                 .putBoolean("workspaceLatestTruncated", persistedResult.length() < safeResult.length())
                 .putString("workspaceLatestDialogue", limitText(dialogue, 60000))
-                .putString("workspaceLatestDurations", durationValues.toString())
                 .putBoolean("workspaceLatestFeedbackRecorded", currentFeedbackRecorded)
                 .putBoolean("workspaceLatestFeedbackEligible", currentFeedbackEligible)
                 .apply();
@@ -402,9 +387,9 @@ public class MainActivity extends Activity {
             TEXT = Color.rgb(17, 24, 39); MUTED = Color.rgb(82, 96, 112); TEAL = Color.rgb(8, 120, 108);
             PURPLE = Color.rgb(91, 75, 170); RED = Color.rgb(176, 35, 53); BLUE = Color.rgb(37, 90, 168);
         } else {
-            BG = Color.rgb(9, 11, 16); CARD = Color.rgb(18, 22, 30); FIELD = Color.rgb(24, 29, 39);
-            TEXT = Color.rgb(244, 247, 252); MUTED = Color.rgb(154, 166, 184); TEAL = Color.rgb(110, 231, 205);
-            PURPLE = Color.rgb(186, 170, 255); RED = Color.rgb(255, 107, 122); BLUE = Color.rgb(147, 186, 255);
+            BG = Color.rgb(7, 13, 10); CARD = Color.rgb(14, 24, 19); FIELD = Color.rgb(9, 17, 13);
+            TEXT = Color.rgb(236, 245, 240); MUTED = Color.rgb(134, 163, 150); TEAL = Color.rgb(46, 229, 139);
+            PURPLE = Color.rgb(110, 231, 183); RED = Color.rgb(255, 107, 122); BLUE = Color.rgb(94, 234, 212);
         }
     }
     private GradientDrawable shape(int color, int radius, int strokeColor) {
@@ -421,7 +406,7 @@ public class MainActivity extends Activity {
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
         states.addState(new int[]{android.R.attr.state_focused}, shape(FIELD, radius, TEAL));
         states.addState(new int[]{android.R.attr.state_pressed}, shape(FIELD, radius, TEAL));
-        states.addState(new int[]{}, shape(FIELD, radius, Color.rgb(48, 59, 84)));
+        states.addState(new int[]{}, shape(FIELD, radius, Color.rgb(29, 52, 41)));
         return states;
     }
     private void elevate(View v, float elevation) { if (android.os.Build.VERSION.SDK_INT >= 21) v.setElevation(dp(elevation)); }
@@ -451,8 +436,8 @@ public class MainActivity extends Activity {
     }
     private Button button(String s, boolean primary) {
         Button b = new Button(this); b.setText(s); b.setAllCaps(false); b.setTextSize(14); b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); b.setGravity(Gravity.CENTER); b.setLetterSpacing(0.005f);
-        b.setTextColor(primary ? UiThemePolicy.textColor(Color.rgb(10, 24, 31), lightTheme) : TEXT); b.setPadding(dp(14), dp(7), dp(14), dp(7));
-        GradientDrawable surface = primary ? gradient(Color.rgb(130, 255, 222), Color.rgb(83, 211, 197), 16, 0) : shape(Color.rgb(29, 38, 60), 14, Color.rgb(53, 66, 96));
+        b.setTextColor(primary ? UiThemePolicy.textColor(Color.rgb(4, 26, 14), lightTheme) : TEXT); b.setPadding(dp(14), dp(7), dp(14), dp(7));
+        GradientDrawable surface = primary ? gradient(Color.rgb(46, 229, 139), Color.rgb(16, 185, 129), 16, 0) : shape(Color.rgb(17, 30, 23), 14, Color.rgb(34, 58, 46));
         if (android.os.Build.VERSION.SDK_INT >= 21) {
             b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(Color.argb(38, 111, 245, 211)),
@@ -463,7 +448,7 @@ public class MainActivity extends Activity {
         return b;
     }
     private LinearLayout card(LinearLayout parent, int top) {
-        LinearLayout c = column(); c.setPadding(dp(18), dp(16), dp(18), dp(18)); c.setBackground(shape(CARD, 24, Color.rgb(42, 52, 68))); elevate(c, 2);
+        LinearLayout c = column(); c.setPadding(dp(18), dp(16), dp(18), dp(18)); c.setBackground(shape(CARD, 24, Color.rgb(29, 52, 41))); elevate(c, 2);
         LinearLayout.LayoutParams p = lp(-1, -2); p.topMargin = dp(top); parent.addView(c, p); return c;
     }
     private void showImportSheet() {
@@ -514,15 +499,15 @@ public class MainActivity extends Activity {
 
         // Product header: clear hierarchy, a compact product descriptor, and a live status chip.
         LinearLayout hero = row(); hero.setGravity(Gravity.CENTER_VERTICAL); hero.setPadding(dp(2), dp(8), dp(2), dp(12));
-        ImageView brandMark = new ImageView(this); brandMark.setImageResource(R.drawable.ic_council_mark); brandMark.setScaleType(ImageView.ScaleType.CENTER_INSIDE); brandMark.setPadding(dp(7), dp(7), dp(7), dp(7)); brandMark.setBackground(gradient(Color.rgb(26, 49, 54), Color.rgb(23, 34, 49), 15, Color.rgb(49, 88, 90))); brandMark.setContentDescription("Логотип AI Council"); elevate(brandMark, 2); hero.addView(brandMark, lp(46, 46));
+        ImageView brandMark = new ImageView(this); brandMark.setImageResource(R.drawable.ic_council_mark); brandMark.setScaleType(ImageView.ScaleType.CENTER_INSIDE); brandMark.setPadding(dp(7), dp(7), dp(7), dp(7)); brandMark.setBackground(gradient(Color.rgb(16, 42, 30), Color.rgb(12, 28, 20), 14, Color.rgb(35, 82, 59))); brandMark.setContentDescription("Логотип AI Council"); elevate(brandMark, 2); hero.addView(brandMark, lp(46, 46));
         LinearLayout brand = column(); LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(0, -2, 1); brandParams.leftMargin = dp(11); hero.addView(brand, brandParams);
         TextView eyebrow = text("AI COUNCIL  ·  МУЛЬТИАГЕНТНЫЙ ИИ", 10, TEAL, true); eyebrow.setLetterSpacing(0.14f); brand.addView(eyebrow);
         TextView logo = text("Ваш ИИ-штаб", 28, TEXT, true); logo.setLetterSpacing(-0.03f); LinearLayout.LayoutParams logoP=lp(-1,-2); logoP.topMargin=dp(3); brand.addView(logo,logoP);
         brand.addView(text("Несколько экспертов. Один обоснованный вывод  ·  " + APP_VERSION, 12, MUTED, false), withTop(lp(-1,-2), 3));
-        TextView badge = text("● Готова", 12, TEAL, true); headerStatus = badge; badge.setGravity(Gravity.CENTER); badge.setPadding(dp(11), dp(8), dp(11), dp(8)); badge.setBackground(shape(Color.rgb(20, 44, 43), 18, 0)); badge.setContentDescription("AI Council готова принять задачу"); badge.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); hero.addView(badge); workspaceScreen.addView(hero);
+        TextView badge = text("● Готова", 12, TEAL, true); headerStatus = badge; badge.setGravity(Gravity.CENTER); badge.setPadding(dp(11), dp(8), dp(11), dp(8)); badge.setBackground(shape(Color.rgb(16, 42, 30), 18, Color.rgb(35, 82, 59))); badge.setContentDescription("AI Council готова принять задачу"); badge.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); hero.addView(badge); workspaceScreen.addView(hero);
 
         LinearLayout taskCard = card(workspaceScreen, 8); taskSection = taskCard;
-        taskCard.setBackground(gradient(Color.rgb(20, 29, 37), Color.rgb(15, 21, 28), 24, Color.rgb(46, 66, 75)));
+        taskCard.setBackground(gradient(Color.rgb(17, 32, 25), Color.rgb(11, 19, 15), 24, Color.rgb(35, 82, 59)));
         taskCard.setPadding(dp(17), dp(18), dp(17), dp(18));
         TextView taskTitle = text("С чего начнём?", 22, TEXT, true); taskCard.addView(taskTitle);
         taskCard.addView(text("Опишите цель, добавьте контекст и выберите стратегию совета.", 12, MUTED, false), withTop(lp(-1,-2), 3));
@@ -885,7 +870,7 @@ public class MainActivity extends Activity {
         clear.setOnClickListener(v -> new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Очистить историю?").setMessage("Будут удалены только записи истории. Сохранённые проекты останутся.").setNegativeButton("Отмена", null).setPositiveButton("Очистить", (d,w) -> { dataStore.putString("history", "[]"); showHistory(); setStatus("●  История очищена", TEAL); }).show());
         mainScroll = scroll;
         LinearLayout root = column(); root.setBackgroundColor(BG); root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout nav = row(); nav.setPadding(dp(6), dp(6), dp(6), dp(6)); nav.setBackground(shape(CARD, 28, Color.rgb(48, 60, 78))); elevate(nav, 8);
+        LinearLayout nav = row(); nav.setPadding(dp(6), dp(6), dp(6), dp(6)); nav.setBackground(shape(Color.rgb(12, 21, 16), 28, Color.rgb(29, 52, 41))); elevate(nav, 8);
         String[] navIcons = {"⌂", "◷", "⚙"};
         String[] navTitles = {"Штаб", "История", "Подключения"};
         LinearLayout[] screens = {workspaceScreen, historyScreen, connectionsScreen};
@@ -2578,23 +2563,9 @@ public class MainActivity extends Activity {
                         // Keep a bounded conversation to avoid excessive API payloads.
                         while (currentDialogue.length() > 22) currentDialogue.remove(0);
                     } catch (Exception ignored) {}
-                    setStatus("Уточнение добавлено · " + Math.max(0,(System.currentTimeMillis()-started)/1000) + " сек.", TEAL);
+                    saveToHistory(originalTask, combined, lastCompletedMode);
+                    showHistory(); setStatus("Уточнение добавлено · " + Math.max(0,(System.currentTimeMillis()-started)/1000) + " сек.", TEAL);
                     followUpInput.setText("");
-                }
-                if (!cancelRequested) {
-                    String latestFollowUpResult = output.getText().toString();
-                    // Both successful and failed follow-ups become an explicit history item,
-                    // so Compose and the detailed report always reopen the same current state.
-                    saveToHistory(originalTask, latestFollowUpResult, lastCompletedMode);
-                    currentFeedbackEligible = !failed && isRateableAnswer(latestFollowUpResult);
-                    updateLearningFeedbackCard();
-                    synchronized (streamingExpertDurationMs) {
-                        streamingExpertDurationMs[expertIndex] = Math.max(0L, System.currentTimeMillis() - started);
-                    }
-                    persistWorkspaceLatestResult(
-                            originalTask, latestFollowUpResult, lastCompletedMode, failed, false
-                    );
-                    showHistory();
                 }
                 cancelRequested = false;
             });

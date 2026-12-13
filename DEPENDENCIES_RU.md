@@ -1,4 +1,4 @@
-# Зависимости AI Council 4.4.0
+# Зависимости AI Council 4.3.0
 
 ## Android build toolchain
 
@@ -8,17 +8,18 @@
 - Compose Compiler Gradle Plugin 2.4.10.
 - Jetpack Compose BOM 2026.09.00 / Material 3 1.4.0 (API 23 совместимость).
 - AndroidX Activity Compose 1.13.0.
-- Room 2.8.5; прежний SQLite-файл и local_payload сохранены.
-- OkHttp 4.12.0, PDFBox-Android 2.0.27.0, ML Kit 16.0.1, Tesseract4Android 4.9.0, ExifInterface 1.4.2.
+- Room 2.8.5; прежний SQLite-файл и таблица local_payload сохранены.
+- OkHttp 4.12.0, PDFBox-Android 2.0.27.0, ML Kit Text Recognition 16.0.1, Tesseract4Android 4.9.0, ExifInterface 1.4.2.
 
-## Structured result and conversation UI
+## Результатный слой Compose 4.3.0
 
-- CouncilResultModel is a pure Java structured parser and remains shared by Compose and Views.
-- Compose result cards add no external dependencies; they render expert/coordinator sections, status, time and markers.
-- Follow-up reuses the existing Activity and provider client; no second chat transport or new provider credentials are added.
-- Tests cover the structured parser, role composition and legacy follow-up handoff.
+- Новый Compose latest-result card не требует дополнительных библиотек.
+- Последний результат хранится в ограниченном SharedPreferences snapshot для мгновенного восстановления; полная история и dialogue остаются в Room.
+- Подробные карточки экспертов и координатора по-прежнему формируются из CouncilResultModel в старом UI.
+- Снимок не включает URL/API ключи и другие настройки провайдеров.
+- Instrumentation проверяет Compose result preview и восстановление Views result cards.
 
-## Compatibility
+## Совместимость приложения
 
 - minSdk 23 (Android 6.0), targetSdk 36.
-- OCR models remain separately downloaded assets; no LLM weights are bundled in APK.
+- Локальные OCR-модели остаются отдельными скачиваемыми данными; веса LLM в APK не добавлены.
