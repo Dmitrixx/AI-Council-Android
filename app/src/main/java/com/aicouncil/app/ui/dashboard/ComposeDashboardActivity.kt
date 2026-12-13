@@ -1,12 +1,15 @@
 package com.aicouncil.app.ui.dashboard
 
 import android.content.SharedPreferences
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
@@ -18,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import com.aicouncil.app.AgentActivity
 import com.aicouncil.app.MainActivity
 import com.aicouncil.app.UiThemePolicy
+import java.text.DateFormat
+import java.util.Date
 
 private data class WorkspacePalette(
     val background: Color,
@@ -118,6 +124,13 @@ class ComposeDashboardActivity : ComponentActivity() {
     private var localOnlyMode by mutableStateOf(false)
     private var useLightTheme by mutableStateOf(false)
     private var configuredProviders by mutableIntStateOf(0)
+    private var latestResult by mutableStateOf("")
+    private var latestResultTask by mutableStateOf("")
+    private var latestResultMode by mutableIntStateOf(1)
+    private var latestResultAt by mutableLongStateOf(0L)
+    private var latestResultFailed by mutableStateOf(false)
+    private var latestResultInterrupted by mutableStateOf(false)
+    private var latestResultTruncated by mutableStateOf(false)
 
     private val saveHandler = Handler(Looper.getMainLooper())
     private val pendingSave = Runnable { persistWorkspaceState() }
@@ -163,6 +176,13 @@ class ComposeDashboardActivity : ComponentActivity() {
                         webSearch = webSearch,
                         localOnlyMode = localOnlyMode,
                         configuredProviders = configuredProviders,
+                        latestResult = latestResult,
+                        latestResultTask = latestResultTask,
+                        latestResultMode = latestResultMode,
+                        latestResultAt = latestResultAt,
+                        latestResultFailed = latestResultFailed,
+                        latestResultInterrupted = latestResultInterrupted,
+                        latestResultTruncated = latestResultTruncated,
                         onTaskChange = { value ->
                             workspaceTask = value.take(100000)
                             schedulePersist()
@@ -185,7 +205,19 @@ class ComposeDashboardActivity : ComponentActivity() {
                                 putExtra("workspace_mode", mode)
                                 putExtra("workspace_web_search", web)
                                 putExtra("workspace_auto_run", true)
+                                putExtra("workspace_return_to_compose", true)
                             })
+                        },
+                        onOpenLatestResult = {
+                            startActivity(Intent(this, MainActivity::class.java).apply {
+                                putExtra("workspace_screen", 0)
+                                putExtra("workspace_open_latest_result", true)
+                            })
+                        },
+                        onCopyLatestResult = { result ->
+                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("AI Council", result))
+                            Toast.makeText(this, "Полный результат скопирован", Toast.LENGTH_SHORT).show()
                         },
                         onImport = {
                             persistWorkspaceState()
@@ -270,6 +302,14 @@ class ComposeDashboardActivity : ComponentActivity() {
                 !settings.getString("model$index", "").isNullOrBlank()
         }
 
+        latestResult = (settings.getString("workspaceLatestResult", "") ?: "").take(60000)
+        latestResultTask = (settings.getString("workspaceLatestTask", "") ?: "").take(30000)
+        latestResultMode = settings.getInt("workspaceLatestMode", 1).coerceIn(0, Modes.lastIndex)
+        latestResultAt = settings.getLong("workspaceLatestTime", 0L)
+        latestResultFailed = settings.getBoolean("workspaceLatestFailed", false)
+        latestResultInterrupted = settings.getBoolean("workspaceLatestInterrupted", false)
+        latestResultTruncated = settings.getBoolean("workspaceLatestTruncated", false)
+
         val selectedTheme = UiThemePolicy.normalizeMode(
             settings.getString("appTheme", UiThemePolicy.SYSTEM)
         )
@@ -298,10 +338,19 @@ private fun WorkspaceScreen(
     webSearch: Boolean,
     localOnlyMode: Boolean,
     configuredProviders: Int,
+    latestResult: String,
+    latestResultTask: String,
+    latestResultMode: Int,
+    latestResultAt: Long,
+    latestResultFailed: Boolean,
+    latestResultInterrupted: Boolean,
+    latestResultTruncated: Boolean,
     onTaskChange: (String) -> Unit,
     onModeChange: (Int) -> Unit,
     onWebSearchChange: (Boolean) -> Unit,
     onRun: (String, Int, Boolean) -> Unit,
+    onOpenLatestResult: () -> Unit,
+    onCopyLatestResult: (String) -> Unit,
     onImport: () -> Unit,
     onSection: (Int) -> Unit,
     onAgent: () -> Unit
@@ -566,6 +615,20 @@ private fun WorkspaceScreen(
                 style = MaterialTheme.typography.bodySmall
             )
 
+            if (latestResult.isNotBlank()) {
+                LatestResultCard(
+                    task = latestResultTask,
+                    result = latestResult,
+                    mode = latestResultMode,
+                    completedAt = latestResultAt,
+                    failed = latestResultFailed,
+                    interrupted = latestResultInterrupted,
+                    truncated = latestResultTruncated,
+                    onCopy = { onCopyLatestResult(latestResult) },
+                    onOpenDetails = onOpenLatestResult
+                )
+            }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = palette.cardRaised),
                 shape = RoundedCornerShape(18.dp)
@@ -603,6 +666,148 @@ private fun WorkspaceScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun LatestResultCard(
+    task: String,
+    result: String,
+    mode: Int,
+    completedAt: Long,
+    failed: Boolean,
+    interrupted: Boolean,
+    truncated: Boolean,
+    onCopy: () -> Unit,
+    onOpenDetails: () -> Unit
+) {
+    val palette = LocalWorkspacePalette.current
+    var expanded by rememberSaveable(completedAt) { mutableStateOf(false) }
+    val previewLimit = 1500
+    val needsExpansion = result.length > previewLimit
+    val visibleText = if (expanded || !needsExpansion) result else result.take(previewLimit).trimEnd() + "…"
+    val stateLabel = when {
+        interrupted -> "Остановлено · частичный ответ сохранён"
+        failed -> "Завершено с предупреждением"
+        else -> "Ответ готов"
+    }
+    val stateColor = when {
+        interrupted || failed -> palette.roleAmber
+        else -> palette.accent
+    }
+    val dateLabel = if (completedAt > 0L) {
+        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(completedAt))
+    } else {
+        "Время не указано"
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("workspace.latestResult"),
+        colors = CardDefaults.cardColors(containerColor = palette.card),
+        border = BorderStroke(1.dp, palette.stroke),
+        shape = RoundedCornerShape(22.dp)
+    ) {
+        Column(
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "Последний результат",
+                    color = palette.text,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "$dateLabel · ${Modes.getOrElse(mode) { "Совет" }}",
+                    color = palette.muted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Surface(
+                    modifier = Modifier.align(Alignment.Start),
+                    color = stateColor.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, stateColor.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        stateLabel,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        color = stateColor,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (task.isNotBlank()) {
+                Text(
+                    task.take(240) + if (task.length > 240) "…" else "",
+                    color = palette.muted,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            HorizontalDivider(color = palette.stroke)
+
+            SelectionContainer {
+                Text(
+                    visibleText,
+                    color = palette.text,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            if (truncated) {
+                Text(
+                    "Краткая копия результата ограничена по размеру. Полный текст сохранён в истории.",
+                    color = palette.muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onCopy,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, palette.stroke)
+                ) {
+                    Text(if (truncated) "Копировать фрагмент" else "Копировать", color = palette.text)
+                }
+                Button(
+                    onClick = onOpenDetails,
+                    modifier = Modifier.weight(1.35f).heightIn(min = 48.dp)
+                        .testTag("workspace.latestResult.details"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.accentInk
+                    )
+                ) {
+                    Text("Подробные ответы", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (needsExpansion) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        if (expanded) "Свернуть результат" else "Показать весь итог",
+                        color = palette.accent
+                    )
+                }
+            }
         }
     }
 }

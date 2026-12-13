@@ -93,6 +93,47 @@ workspace_state_source = workspace_state_test.read_text(encoding="utf-8") if wor
 check("workspace preference tests use current Compose testing v2 API", "junit4.v2.createEmptyComposeRule" in workspace_state_source)
 check("legacy draftMode Int and String migration paths are covered", "acceptsLegacyIntegerDraftMode" in workspace_state_source and 'putString("draftMode", "4")' in workspace_state_source)
 
+
+workspace_result_card = all(marker in workspace for marker in (
+    "LatestResultCard(", "Последний результат", "workspace.latestResult.details",
+    'putExtra("workspace_return_to_compose", true)',
+    'putExtra("workspace_open_latest_result", true)',
+    "onCopyLatestResult"
+))
+check("Compose shows the latest answer and offers copy/details actions", workspace_result_card)
+check("MainActivity persists latest result and returns to Compose after a completed request", all(marker in main_source for marker in (
+    "persistWorkspaceLatestResult(task, finalResult, mode, hasFailure, resultWasInterrupted)",
+    "returnToComposeAfterTask",
+    "dataStore.flush()",
+    "finish();"
+)))
+check("MainActivity can reopen the complete legacy expert/coordinator report", all(marker in main_source for marker in (
+    'getBooleanExtra("workspace_open_latest_result", false)',
+    "restoreLatestWorkspaceResult()",
+    "renderResultCards(result)"
+)))
+check("Compose latest-result presentation regression test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").is_file())
+check("legacy detailed-result restoration test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").is_file())
+
+
+check("Compose returns to the workspace after a real council run", 'putExtra("workspace_return_to_compose", true)' in workspace)
+check("Compose renders a last-result card with copy and detailed report actions", all(marker in workspace for marker in ("LatestResultCard(", "workspace.latestResult", "workspace.latestResult.details", "onCopyLatestResult")))
+check("MainActivity stores the latest result only after Room history is written", all(marker in main_source for marker in ("saveToHistory(task, finalResult, mode)", "persistWorkspaceLatestResult(task, finalResult, mode, hasFailure, resultWasInterrupted)", "dataStore.flush()")))
+check("MainActivity restores detailed report without rerunning the models", all(marker in main_source for marker in ('workspace_open_latest_result', "restoreLatestWorkspaceResult()", "renderResultCards(result)")))
+check("Compose result presentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").is_file())
+check("full Room result restoration test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").is_file())
+
+
+result_restore_start = main_source.find("private void restoreLatestWorkspaceResult")
+result_persist_start = main_source.find("private void persistWorkspaceLatestResult")
+result_methods_start = min(index for index in (result_restore_start, result_persist_start) if index >= 0)
+result_methods_end = main_source.find("@Override public void onConfigurationChanged", result_methods_start)
+result_methods = main_source[result_methods_start:result_methods_end]
+check("latest result snapshot is capped and contains no provider credentials", "limitText(safeResult, 60000)" in result_methods and "workspaceLatestResult" in result_methods and "apiKey" not in result_methods and "endpoint" not in result_methods)
+check("detailed report prefers the full Room history answer to the bounded snapshot", all(marker in main_source for marker in ("authoritative full response and dialogue from Room history", 'new JSONArray(dataStore.getString("history", "[]"))', 'item.optString("answer", "")', "fullAnswer")))
+check("result presentation test covers both normal and partial/truncated answers", all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ("rendersMostRecentCouncilResultFromLocalSnapshot", "showsInterruptedAndTruncatedResultStates")))
+check("Room detail test verifies full result restoration", "assertEquals(\"The complete Room answer must replace its bounded snapshot\"" in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").read_text(encoding="utf-8"))
+
 if errors:
     print("Architecture verification failed: %d checks" % len(errors))
     sys.exit(1)

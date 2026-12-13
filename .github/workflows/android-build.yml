@@ -3,6 +3,8 @@ name: Build AI Council APK
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - "AI-Council-Android-*.zip"
       - "settings.gradle"
@@ -378,8 +380,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           # The emulator action executes each script line in a separate shell.
-          # Keep the command on one line so shell control blocks are not split.
-          script: cd "$GITHUB_WORKSPACE/${{ steps.source.outputs.project_dir }}" && { adb logcat -c >/dev/null 2>&1 || true; set +e; gradle --no-daemon --stacktrace connectedDebugAndroidTest; rc=$?; set -e; adb logcat -d -t 2500 > "$RUNNER_TEMP/aicouncil-ui-logcat.txt" 2>/dev/null || true; find app/build/outputs/androidTest-results/connected -type f -name "*.xml" -print -exec cat {} + 2>/dev/null || true; exit "$rc"; }
+          # Retry Maven Central/Google repository throttling; previous successful
+          # downloads stay cached for the next attempt.
+          script: cd "$GITHUB_WORKSPACE/${{ steps.source.outputs.project_dir }}" && { adb logcat -c >/dev/null 2>&1 || true; rc=1; for attempt in 1 2 3; do set +e; gradle --no-daemon --max-workers=2 --stacktrace connectedDebugAndroidTest > "$RUNNER_TEMP/aicouncil-gradle-ui.log" 2>&1; rc=$?; cat "$RUNNER_TEMP/aicouncil-gradle-ui.log"; set -e; if [[ "$rc" -eq 0 ]]; then break; fi; if ! grep -Eq '429|Too Many Requests' "$RUNNER_TEMP/aicouncil-gradle-ui.log"; then break; fi; if [[ "$attempt" -lt 3 ]]; then sleep $((attempt * 30)); fi; done; adb logcat -d -t 2500 > "$RUNNER_TEMP/aicouncil-ui-logcat.txt" 2>/dev/null || true; find app/build/outputs/androidTest-results/connected -type f -name "*.xml" -print -exec cat {} + 2>/dev/null || true; exit "$rc"; }
         env:
           # The action disables KVM on hosted Linux; current emulator builds require explicit TCG opt-in.
           ANDROID_I_WANT_MY_TCG: "yes"
@@ -391,6 +394,7 @@ jobs:
           name: android-ui-diagnostics-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/aicouncil-ui-logcat.txt
+            ${{ runner.temp }}/aicouncil-gradle-ui.log
             .build-source/app/build/outputs/androidTest-results/connected/
           if-no-files-found: warn
           retention-days: 7

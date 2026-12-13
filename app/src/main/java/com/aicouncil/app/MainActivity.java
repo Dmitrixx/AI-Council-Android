@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private Spinner themeSpinner;
     private static final String KEY_ALIAS = "AICouncilKeyV4";
     private static final String LEARNING_PROFILE_KEY = "adaptive_learning_profile_v1";
-    private static final String APP_VERSION = "4.2.2";
+    private static final String APP_VERSION = "4.3.0";
     private static final int REQUEST_SAVE_TEXT = 1401;
     private static final int REQUEST_SAVE_BACKUP = 1402;
     private static final int REQUEST_SAVE_MARKDOWN = 1408;
@@ -106,6 +106,7 @@ public class MainActivity extends Activity {
     private View taskSection, resultSection, settingsSection, historySection, projectsSection;
     private Button runButton, stopButton;
     private volatile boolean cancelRequested = false;
+    private boolean returnToComposeAfterTask = false;
     private final ExecutorService pool = Executors.newFixedThreadPool(6);
     private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
@@ -165,6 +166,7 @@ public class MainActivity extends Activity {
     private void applyWorkspaceLaunchIntent() {
         android.content.Intent launch = getIntent();
         if (launch == null) return;
+        returnToComposeAfterTask = launch.getBooleanExtra("workspace_return_to_compose", false);
 
         if (launch.hasExtra("workspace_task")) {
             String incomingTask = launch.getStringExtra("workspace_task");
@@ -196,10 +198,92 @@ public class MainActivity extends Activity {
             return;
         }
 
+        if (launch.getBooleanExtra("workspace_open_latest_result", false)) {
+            restoreLatestWorkspaceResult();
+            return;
+        }
+
         if (launch.getBooleanExtra("workspace_auto_run", false)
                 && prompt != null && prompt.length() > 0) {
             prompt.postDelayed(this::runCouncil, 220L);
         }
+    }
+
+    private void restoreLatestWorkspaceResult() {
+        if (prefs == null || output == null) return;
+        String result = prefs.getString("workspaceLatestResult", "");
+        if (result == null) result = "";
+        lastCompletedTask = limitText(prefs.getString("workspaceLatestTask", ""), 30000);
+        lastCompletedMode = Math.max(0, Math.min(MODES.length - 1, prefs.getInt("workspaceLatestMode", 1)));
+        currentHistoryTime = prefs.getLong("workspaceLatestTime", 0L);
+        boolean interrupted = prefs.getBoolean("workspaceLatestInterrupted", false);
+        boolean failed = prefs.getBoolean("workspaceLatestFailed", false);
+        currentFeedbackRecorded = prefs.getBoolean("workspaceLatestFeedbackRecorded", false);
+        currentFeedbackEligible = prefs.getBoolean("workspaceLatestFeedbackEligible", isRateableAnswer(result));
+        currentDialogue = parseDialogue(prefs.getString("workspaceLatestDialogue", "[]"));
+
+        // The SharedPreferences snapshot is deliberately size-limited. Prefer the
+        // authoritative full response and dialogue from Room history when available.
+        try {
+            JSONArray history = new JSONArray(dataStore.getString("history", "[]"));
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject item = history.optJSONObject(i);
+                if (item == null) continue;
+                if (item.optLong("time", 0L) == currentHistoryTime
+                        && item.optString("task", "").equals(lastCompletedTask)) {
+                    String fullAnswer = item.optString("answer", "");
+                    if (!fullAnswer.isEmpty()) result = fullAnswer;
+                    JSONArray savedDialogue = item.optJSONArray("dialogue");
+                    if (savedDialogue != null) currentDialogue = parseDialogue(savedDialogue.toString());
+                    currentFeedbackRecorded = item.optInt("feedback", 0) != 0;
+                    currentFeedbackEligible = isRateableAnswer(result) && !interrupted && !failed;
+                    break;
+                }
+            }
+        } catch (Exception ignored) {
+            // Keep the bounded local snapshot as a safe fallback.
+        }
+
+        if (result.trim().isEmpty()) {
+            setStatus("Сохранённый результат ещё не найден. Выполните задачу или откройте её из истории.", MUTED);
+            return;
+        }
+        if (modeSpinner != null) modeSpinner.setSelection(lastCompletedMode);
+        prompt.setText(lastCompletedTask);
+        output.setText(result);
+        output.setTextColor(TEXT);
+        renderResultCards(result);
+        output.setVisibility(View.GONE);
+        updateLearningFeedbackCard();
+        setStatus(
+                interrupted ? "Последний результат открыт · задача была остановлена."
+                        : (failed ? "Последний результат открыт · есть предупреждения."
+                        : "Последний результат открыт · подробные ответы экспертов восстановлены."),
+                interrupted || failed ? RED : TEAL
+        );
+        if (mainScroll != null && resultSection != null) {
+            mainScroll.post(() -> mainScroll.smoothScrollTo(0, resultSection.getTop()));
+        }
+    }
+
+    private void persistWorkspaceLatestResult(String task, String result, int mode,
+                                              boolean failed, boolean interrupted) {
+        if (prefs == null) return;
+        String safeResult = result == null ? "" : result;
+        String persistedResult = limitText(safeResult, 60000);
+        String dialogue = currentDialogue == null ? "[]" : currentDialogue.toString();
+        prefs.edit()
+                .putString("workspaceLatestTask", limitText(task, 30000))
+                .putString("workspaceLatestResult", persistedResult)
+                .putInt("workspaceLatestMode", Math.max(0, Math.min(MODES.length - 1, mode)))
+                .putLong("workspaceLatestTime", currentHistoryTime > 0L ? currentHistoryTime : System.currentTimeMillis())
+                .putBoolean("workspaceLatestFailed", failed)
+                .putBoolean("workspaceLatestInterrupted", interrupted)
+                .putBoolean("workspaceLatestTruncated", persistedResult.length() < safeResult.length())
+                .putString("workspaceLatestDialogue", limitText(dialogue, 60000))
+                .putBoolean("workspaceLatestFeedbackRecorded", currentFeedbackRecorded)
+                .putBoolean("workspaceLatestFeedbackEligible", currentFeedbackEligible)
+                .apply();
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
@@ -2866,6 +2950,7 @@ public class MainActivity extends Activity {
             final String finalResult = outcome.text;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
+                final boolean resultWasInterrupted = cancelRequested;
                 working = false;
                 if (runButton != null) runButton.setVisibility(View.VISIBLE);
                 if (stopButton != null) stopButton.setVisibility(View.GONE);
@@ -2887,20 +2972,39 @@ public class MainActivity extends Activity {
                 }
                 persistActivePartials();
                 streamingMainTaskActive = false;
-                dataStore.putString("activeTaskState", cancelRequested ? "stopped" : "completed");
+                dataStore.putString("activeTaskState", resultWasInterrupted ? "stopped" : "completed");
                 lastCompletedTask = task; lastCompletedMode = mode;
                 output.setText(finalResult); output.setTextColor(TEXT); renderResultCards(finalResult); output.setVisibility(View.GONE);
-                boolean hasFailure = cancelRequested || finalResult.startsWith("Не удалось") || finalResult.startsWith("Ошибка") || finalResult.contains("НЕ ПОЛУЧЕН")
+                boolean hasFailure = resultWasInterrupted || finalResult.startsWith("Не удалось") || finalResult.startsWith("Ошибка") || finalResult.contains("НЕ ПОЛУЧЕН")
                         || finalResult.contains("Оба независимых эксперта не смогли") || finalResult.contains("⚠️") || finalResult.contains(" · ОШИБКА");
                 currentDialogue = new JSONArray();
                 try {
                     JSONObject userTurn = new JSONObject(); userTurn.put("role", "user"); userTurn.put("content", task); currentDialogue.put(userTurn);
                     JSONObject assistantTurn = new JSONObject(); assistantTurn.put("role", "assistant"); assistantTurn.put("content", finalResult); currentDialogue.put(assistantTurn);
                 } catch (Exception ignored) { }
-                saveToHistory(task, finalResult, mode); currentFeedbackEligible = !hasFailure && !cancelRequested; updateLearningFeedbackCard(); showHistory();
-                if (cancelRequested) setStatus("Остановлено пользователем. Частичный результат сохранён.", RED);
+                saveToHistory(task, finalResult, mode);
+                currentFeedbackEligible = !hasFailure && !resultWasInterrupted;
+                updateLearningFeedbackCard();
+                showHistory();
+                persistWorkspaceLatestResult(task, finalResult, mode, hasFailure, resultWasInterrupted);
+                if (resultWasInterrupted) setStatus("Остановлено пользователем. Частичный результат сохранён.", RED);
                 else setStatus((hasFailure ? "Завершено с предупреждением" : "Готово") + " · " + elapsedSeconds + " сек. · проверьте важные факты", hasFailure ? RED : TEAL);
                 cancelRequested = false;
+                if (returnToComposeAfterTask) {
+                    returnToComposeAfterTask = false;
+                    try {
+                        // Ensure the Room history write is durable before Compose reads it.
+                        pool.execute(() -> {
+                            try { if (dataStore != null) dataStore.flush(); }
+                            catch (Exception ignored) { /* the latest snapshot is also in SharedPreferences */ }
+                            runOnUiThread(() -> {
+                                if (!isFinishing() && !isDestroyed()) finish();
+                            });
+                        });
+                    } catch (RuntimeException rejected) {
+                        finish();
+                    }
+                }
             });
         });
     }
@@ -2939,6 +3043,11 @@ public class MainActivity extends Activity {
             dataStore.putString(LEARNING_PROFILE_KEY,
                     AdaptiveLearningPolicy.recordFeedback(profile, lastCompletedTask, lastCompletedMode, helpful));
             currentFeedbackRecorded = true;
+            if (prefs != null
+                    && prefs.getLong("workspaceLatestTime", -1L) == currentHistoryTime
+                    && prefs.getString("workspaceLatestTask", "").equals(lastCompletedTask)) {
+                prefs.edit().putBoolean("workspaceLatestFeedbackRecorded", true).apply();
+            }
             updateLearningFeedbackCard(); showHistory();
             setStatus(helpful ? "Отзыв сохранён. Этот режим получил положительную оценку." : "Отзыв сохранён. В автовыборе будет проверен другой формат.", TEAL);
         } catch (Exception error) {

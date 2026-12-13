@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 GRADLE = ROOT / "app" / "build.gradle"
 SIGNALS = ROOT / "app" / "src" / "main" / "java" / "com" / "aicouncil" / "app" / "DeliberationSignals.java"
 
-EXPECTED_VERSION = "4.2.2"
-EXPECTED_CODE = 273
+EXPECTED_VERSION = "4.3.0"
+EXPECTED_CODE = 274
 
 REQUIRED_POLICIES = [
     "VerdictClosurePolicy",
