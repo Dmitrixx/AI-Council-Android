@@ -76,7 +76,7 @@ check("Compose semantics test targets the task-first screen", (ROOT / "app/src/a
 
 workspace_main = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"
 workspace = workspace_main.read_text(encoding="utf-8") if workspace_main.is_file() else ""
-check("Compose restores and persists draft/mode/search preferences", all(marker in workspace for marker in ["getSharedPreferences(\"settings\"", "putString(\"draftPrompt\"", "putInt(\"mode\"", "putBoolean(\"webSearchEnabled\"")]))
+check("Compose restores and persists draft/mode/search preferences", all(marker in workspace for marker in ['getSharedPreferences("settings"', 'putString("draftPrompt"', 'putInt("mode"', 'putBoolean("webSearchEnabled"']))
 check("legacy draftMode Int and String values are both handled", "settings.getInt(\"draftMode\"" in workspace and "settings.getString(\"draftMode\"" in workspace and "ClassCastException" in workspace)
 check("workspace respects strict local-only search policy", "enabled = !localOnlyMode" in workspace and "webSearch = !localOnlyMode" in workspace)
 check("workspace follows saved/system light and dark theme", "UiThemePolicy.useLightTheme" in workspace and "lightColorScheme(" in workspace and "darkColorScheme(" in workspace)
