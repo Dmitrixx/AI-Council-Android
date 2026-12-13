@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wire named bounded executors into the tracked full MainActivity source."""
+"""Wire bounded executors and close the Room repository after background tasks stop."""
 from pathlib import Path
 import sys
 
@@ -46,14 +46,30 @@ def main() -> int:
         "new CouncilExecutionEngine(councilWorkers)",
         "new CouncilExecutionEngine(councilWorkers)"
     )
+    replacement = (
+        "pool.shutdownNow(); councilWorkers.shutdownNow(); searchWorkers.shutdownNow(); ioPool.shutdownNow();\n"
+        "        if (dataStore != null) {\n"
+        "            final LocalDataStore storeToClose = dataStore;\n"
+        "            Thread cleanup = new Thread(() -> {\n"
+        "                try {\n"
+        "                    pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);\n"
+        "                    councilWorkers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);\n"
+        "                    searchWorkers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);\n"
+        "                    storeToClose.close();\n"
+        "                } catch (Exception ignored) { }\n"
+        "            }, \"aicouncil-store-close\");\n"
+        "            cleanup.setDaemon(true);\n"
+        "            cleanup.start();\n"
+        "        }"
+    )
     source = replace_once(
         source,
         "pool.shutdownNow(); ioPool.shutdownNow();",
-        "pool.shutdownNow(); councilWorkers.shutdownNow(); searchWorkers.shutdownNow(); ioPool.shutdownNow();",
-        "councilWorkers.shutdownNow(); searchWorkers.shutdownNow();"
+        replacement,
+        "Thread cleanup = new Thread(() -> {"
     )
     ACTIVITY.write_text(source, encoding="utf-8")
-    print("MainActivity wired to separate bounded background, council, search and IO executors")
+    print("MainActivity uses separate bounded executors and asynchronously flushes/closes Room")
     return 0
 
 if __name__ == "__main__":
