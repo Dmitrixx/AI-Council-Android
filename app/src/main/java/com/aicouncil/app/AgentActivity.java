@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -41,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * при ошибке возвращает исходный текст).
  */
 public class AgentActivity extends Activity {
-    private static final int BG = 0xFF14181C, SURFACE = 0xFF1E2327, TEXT = 0xFFEAF0F2, MUTED = 0xFF9AA7AD, ACCENT = 0xFF4FD1A5;
+    private static final int BG = 0xFF070D0A, SURFACE = 0xFF0E1813, FIELD = 0xFF09110D, STROKE = 0xFF1D3429, TEXT = 0xFFECF5F0, MUTED = 0xFF86A396, ACCENT = 0xFF2EE58B;
     private static final String PREFS = "agent_prefs";
     private static final String ENC = "enc:";
     /** Сколько реплик (user + assistant) помнит диалог — 6 пар. */
@@ -445,7 +446,11 @@ public class AgentActivity extends Activity {
         et.setHint(hint);
         et.setHintTextColor(MUTED);
         et.setTextColor(TEXT);
-        et.setBackgroundColor(SURFACE);
+        GradientDrawable fieldBg = new GradientDrawable();
+        fieldBg.setColor(FIELD);
+        fieldBg.setCornerRadius(dp(14));
+        fieldBg.setStroke(dp(1), STROKE);
+        et.setBackground(fieldBg);
         et.setPadding(dp(12), dp(10), dp(12), dp(10));
         et.setSingleLine(!multiline);
         int type = InputType.TYPE_CLASS_TEXT;
@@ -461,8 +466,12 @@ public class AgentActivity extends Activity {
     private Button button(String text, View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(text);
-        b.setTextColor(Color.BLACK);
-        b.setBackgroundColor(ACCENT);
+        b.setTextColor(0xFF041A0E);
+        b.setAllCaps(false);
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(ACCENT);
+        btnBg.setCornerRadius(dp(14));
+        b.setBackground(btnBg);
         b.setOnClickListener(listener);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, dp(4), dp(8), dp(4));
