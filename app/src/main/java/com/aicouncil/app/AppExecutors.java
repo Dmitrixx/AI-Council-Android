@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Named bounded executors for independent workloads. A slow model request or
- * search burst cannot consume the queue reserved for the other feature.
+ * search burst cannot consume the queue reserved for another feature.
  */
 public final class AppExecutors {
     private AppExecutors() { }
@@ -26,6 +26,17 @@ public final class AppExecutors {
         return bounded("aicouncil-search", 2, 24);
     }
 
+    /** Serial file/import/export work; preserves the former single-thread ordering. */
+    public static ExecutorService io() {
+        return new ThreadPoolExecutor(
+                1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(128),
+                namedFactory("aicouncil-io"),
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+    }
+
+    /** Serial Room writes are isolated from all UI/network work. */
     public static ExecutorService storage() {
         return new ThreadPoolExecutor(
                 1, 1, 0L, TimeUnit.MILLISECONDS,

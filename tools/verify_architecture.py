@@ -50,7 +50,7 @@ for name, node in activities.items():
 check("Compose dashboard is the single launcher", launchers == [".ui.dashboard.ComposeDashboardActivity"])
 check("AgentActivity is internal and has no second launcher", ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false" and not activities[".AgentActivity"].findall("intent-filter"))
 check("full council and agent screens remain registered internally", ".MainActivity" in activities and activities[".MainActivity"].attrib.get(android_ns + "exported") == "false" and ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false")
-check("separate bounded executors are wired by a tracked script", "AppExecutors.council()" in executor_script and "AppExecutors.search()" in executor_script)
+check("separate bounded executors are defined and wired", all(("ExecutorService " + name + "()") in executors for name in ("background", "council", "search", "io", "storage")) and all(marker in executor_script for marker in ("AppExecutors.council()", "AppExecutors.search()", "AppExecutors.io()")))
 check("workflow installs Android API 37 package", "platforms;android-37.0" in workflow)
 check("workflow applies the executor split", "apply_runtime_architecture.py" in workflow)
 check("MainActivity validator has no network fallback", "urllib" not in restore and "raw.githubusercontent.com" not in restore)

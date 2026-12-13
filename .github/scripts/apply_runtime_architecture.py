@@ -31,8 +31,8 @@ def main() -> int:
     source = replace_once(
         source,
         "private final ExecutorService ioPool = Executors.newSingleThreadExecutor();",
-        "private final ExecutorService ioPool = AppExecutors.background();",
-        "private final ExecutorService ioPool = AppExecutors.background();"
+        "private final ExecutorService ioPool = AppExecutors.io();",
+        "private final ExecutorService ioPool = AppExecutors.io();"
     )
     source = replace_once(
         source,
