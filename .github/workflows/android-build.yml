@@ -16,6 +16,7 @@ on:
       - "README.md"
       - "README_RU.md"
       - "CHANGELOG_RU.md"
+      - "README_ARCHITECTURE_RU.md"
   pull_request:
     paths:
       - ".github/workflows/android-build.yml"
@@ -30,6 +31,7 @@ on:
       - "README.md"
       - "README_RU.md"
       - "CHANGELOG_RU.md"
+      - "README_ARCHITECTURE_RU.md"
 
 permissions:
   contents: write
@@ -84,6 +86,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_mainactivity_extract_all.py" "${{ steps.source.outputs.project_dir }}"
+
+      - name: Wire bounded executors for council, search and IO
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apply_runtime_architecture.py" "${{ steps.source.outputs.project_dir }}"
 
       - name: Apply robust final-answer recovery to CouncilExecutionEngine
         shell: bash
@@ -247,6 +255,10 @@ jobs:
         working-directory: ${{ steps.source.outputs.project_dir }}
         run: python3 tools/verify_project.py
 
+      - name: Architecture verification
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: python3 tools/verify_architecture.py
+
       - name: Desktop smoke tests
         working-directory: ${{ steps.source.outputs.project_dir }}
         run: sh tools/desktop_smoke/run.sh
@@ -319,7 +331,7 @@ jobs:
     name: Android UI smoke
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - name: Download prepared source from the build job
         uses: actions/download-artifact@v8
@@ -362,12 +374,23 @@ jobs:
           arch: x86_64
           profile: pixel_2
           ram-size: 2048
-          emulator-boot-timeout: 600
+          emulator-boot-timeout: 1200
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           # The emulator action executes each script line in a separate shell.
           # Keep the command on one line so shell control blocks are not split.
-          script: cd "$GITHUB_WORKSPACE/${{ steps.source.outputs.project_dir }}" && gradle --no-daemon --stacktrace connectedDebugAndroidTest
+          script: cd "$GITHUB_WORKSPACE/${{ steps.source.outputs.project_dir }}" && { adb logcat -c >/dev/null 2>&1 || true; set +e; gradle --no-daemon --stacktrace connectedDebugAndroidTest; rc=$?; set -e; adb logcat -d -t 2500 > "$RUNNER_TEMP/aicouncil-ui-logcat.txt" 2>/dev/null || true; find app/build/outputs/androidTest-results/connected -type f -name "*.xml" -print -exec cat {} + 2>/dev/null || true; exit "$rc"; }
         env:
           # The action disables KVM on hosted Linux; current emulator builds require explicit TCG opt-in.
           ANDROID_I_WANT_MY_TCG: "yes"
+
+      - name: Upload Android UI diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-ui-diagnostics-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/aicouncil-ui-logcat.txt
+            .build-source/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: warn
+          retention-days: 7
