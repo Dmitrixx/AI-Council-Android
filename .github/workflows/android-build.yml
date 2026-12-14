@@ -20,6 +20,7 @@ on:
       - "README_RU.md"
       - "CHANGELOG_RU.md"
       - "README_ARCHITECTURE_RU.md"
+      - "AGENTOS_USAGE_RU.md"
 permissions:
   contents: write
 
@@ -245,7 +246,8 @@ jobs:
           rc=1
           for attempt in 1 2 3 4 5 6; do
             set +e
-            gradle --no-daemon --max-workers=2 testDebugUnitTest app:assembleDebug > "$log" 2>&1
+            # Run JVM tests only. The Debug APK is intentionally not assembled.
+            gradle --no-daemon --max-workers=2 testDebugUnitTest > "$log" 2>&1
             rc=$?
             cat "$log"
             set -e
@@ -272,25 +274,6 @@ jobs:
         run: sh tools/desktop_smoke/run.sh
         env:
           JAVA_TOOL_OPTIONS: -XX:+UseSerialGC
-
-      - name: Verify debug APK and checksum
-        working-directory: ${{ steps.source.outputs.project_dir }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          apk="app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$apk"
-          sha256sum "$apk" | tee "$apk.sha256"
-
-      - name: Upload installable debug APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: ai-council-debug-apk-${{ github.run_number }}
-          path: |
-            ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
-            ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk.sha256
-          if-no-files-found: error
-          retention-days: 30
 
       - name: Prepare release signing key
         id: release_signing
