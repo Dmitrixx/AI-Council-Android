@@ -60,6 +60,8 @@ check("workflow publishes the debug APK and SHA-256 checksum as an artifact", "a
 check("push builds are enabled for every repository branch", "branches:\n      - '**'" in workflow)
 check("all non-fork builds prepare the persistent release signing key", "id: release_signing" in workflow and "ANDROID_KEYSTORE_BASE64" in workflow and "steps.release_signing.outputs.available == 'true'" in workflow)
 check("every signed build is packaged and published as a GitHub Release", "assembleRelease" in workflow and "Publish signed release APK for every successful build" in workflow and "gh release create" in workflow)
+check("release publishing uses the dedicated repository RELEASE_TOKEN and skips PR events", "RELEASE_TOKEN" in workflow and "GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}" in workflow and "github.event_name != 'pull_request'" in workflow and "publish_available == 'true'" in workflow)
+check("signed APK remains available as an Actions artifact when release token is missing", "ai-council-release-apk-" in workflow and "RELEASE_TOKEN secret is missing" in workflow)
 check("each build receives a unique GitHub Release tag", 'tag="v${version}-build.${build_number}"' in workflow)
 check("Gradle assigns monotonically increasing CI version codes", "System.getenv('GITHUB_RUN_NUMBER')" in gradle and "Math.max(baseVersionCode, ciBuildNumber)" in gradle and "versionCode resolvedVersionCode" in gradle)
 check("release PKCS12 signing uses the store password for the private key", "keyPassword releaseStorePassword" in gradle and "ANDROID_KEY_PASSWORD" not in workflow)
