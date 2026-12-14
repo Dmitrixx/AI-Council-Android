@@ -228,7 +228,7 @@ private fun AgentOSTheme(content: @Composable () -> Unit) {
 @Composable
 private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(2) } // Start on Pipeline / Battle-card like Canvas
+    var tab by rememberSaveable { mutableIntStateOf(0) } // AgentOS is the only entry point; start on Home
     var revision by remember { mutableIntStateOf(0) }
     var taskDialog by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<AgentOSWorkspaceStore.TaskItem?>(null) }
@@ -356,7 +356,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF090E0B), tonalElevation = 0.dp) {
-                listOf("Dashboard" to "⊞", "Task" to "☑", "Battle-card" to "⚔", "Agent" to "◈", "Integrations" to "❖")
+                listOf("Home" to "⌂", "Tasks" to "☑", "Workflows" to "⌘", "Agents" to "◈", "Integrations" to "❖")
                     .forEachIndexed { i, item ->
                         NavigationBarItem(
                             selected = tab == i,
@@ -644,8 +644,8 @@ private fun DashboardScreen(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text("Dashboard", color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("${hooks.count { it.enabled }} активных webhook · $providers/4 AI-слотов", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Text("AgentOS", color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Автономная среда выполнения задач · $providers провайдеров настроено", color = AMuted, style = MaterialTheme.typography.labelSmall)
             }
             OutlinedButton(
                 onClick = onOpenAi,
@@ -712,14 +712,14 @@ private fun DashboardScreen(
                 .padding(14.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("COUNCIL ROUTE", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                Text("Совет ИИ: запрос → эксперты → аудит → координатор", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("AGENT RUNTIME", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                Text("Цель → план → инструменты → проверка → результат", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 Text("${nodes.count { it.enabled }} активных узлов · ${runs.size} запусков в истории", color = AMuted, style = MaterialTheme.typography.bodySmall)
                 Button(
                     onClick = onPipeline,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
-                ) { Text("Открыть граф Pipeline", fontWeight = FontWeight.SemiBold) }
+                ) { Text("Открыть Workflow Studio", fontWeight = FontWeight.SemiBold) }
             }
         }
 
@@ -1172,7 +1172,7 @@ private fun PipelineScreen(
         AnimatedVisibility(visible = showRunInput || queued > 0) {
             OsCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Запуск через AI Council ($queued в очереди)", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    Text("Запуск через AgentOS ($queued в очереди)", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                     TextButton(onClick = onOpenConsole) { Text(">_ Логи", color = AMint, fontSize = 11.sp) }
                 }
                 OutlinedTextField(
