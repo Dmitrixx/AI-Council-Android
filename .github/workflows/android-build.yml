@@ -253,7 +253,22 @@ jobs:
 
       - name: JVM unit tests (agent mode)
         working-directory: ${{ steps.source.outputs.project_dir }}
-        run: gradle --max-workers=2 testDebugUnitTest app:assembleDebugAndroidTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/aicouncil-gradle-tests.log"
+          rc=1
+          for attempt in 1 2 3; do
+            set +e
+            gradle --max-workers=2 testDebugUnitTest app:assembleDebugAndroidTest > "$log" 2>&1
+            rc=$?
+            cat "$log"
+            set -e
+            if [ "$rc" -eq 0 ]; then exit 0; fi
+            if ! grep -Eq '429|Too Many Requests' "$log"; then exit "$rc"; fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
+          done
+          exit "$rc"
 
       - name: Static verification
         working-directory: ${{ steps.source.outputs.project_dir }}
@@ -300,13 +315,13 @@ jobs:
             rc=1
             for attempt in 1 2 3; do
               set +e
-              gradle --max-workers=2 --offline connectedDebugAndroidTest > "$RUNNER_TEMP/aicouncil-gradle-ui.log" 2>&1
+              gradle --max-workers=2 connectedDebugAndroidTest > "$RUNNER_TEMP/aicouncil-gradle-ui.log" 2>&1
               rc=$?
               cat "$RUNNER_TEMP/aicouncil-gradle-ui.log"
               set -e
               if [ "$rc" -eq 0 ]; then break; fi
               if ! grep -Eq '429|Too Many Requests' "$RUNNER_TEMP/aicouncil-gradle-ui.log"; then break; fi
-              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 30)); fi
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
             done
             adb logcat -d -t 2500 > "$RUNNER_TEMP/aicouncil-ui-logcat.txt" 2>/dev/null || true
             find app/build/outputs/androidTest-results/connected -type f -name "*.xml" -print -exec cat {} + 2>/dev/null || true
@@ -321,6 +336,7 @@ jobs:
           name: android-ui-diagnostics-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/aicouncil-ui-logcat.txt
+            ${{ runner.temp }}/aicouncil-gradle-tests.log
             ${{ runner.temp }}/aicouncil-gradle-ui.log
             ${{ steps.source.outputs.project_dir }}/app/build/outputs/androidTest-results/connected/
           if-no-files-found: warn
