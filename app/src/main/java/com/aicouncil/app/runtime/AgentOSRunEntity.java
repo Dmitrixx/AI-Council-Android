@@ -1,6 +1,7 @@
 package com.aicouncil.app.runtime;
 
 import androidx.annotation.NonNull;
+import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.Index;
 import androidx.room.PrimaryKey;
@@ -13,23 +14,23 @@ import androidx.room.PrimaryKey;
 })
 public final class AgentOSRunEntity {
     @PrimaryKey @NonNull public String id = "";
-    @NonNull public String taskId = "";
-    @NonNull public String parentRunId = "";
-    @NonNull public String taskSnapshot = "";
-    @NonNull public String agentId = "";
-    @NonNull public String providerId = "";
-    @NonNull public String modelId = "";
+    @NonNull @ColumnInfo(name = "task_id") public String taskId = "";
+    @NonNull @ColumnInfo(name = "parent_run_id") public String parentRunId = "";
+    @NonNull @ColumnInfo(name = "task_snapshot") public String taskSnapshot = "";
+    @NonNull @ColumnInfo(name = "agent_id") public String agentId = "";
+    @NonNull @ColumnInfo(name = "provider_id") public String providerId = "";
+    @NonNull @ColumnInfo(name = "model_id") public String modelId = "";
     @NonNull public String status = RunStateMachine.Status.QUEUED.name();
-    @NonNull public String planJson = "{}";
+    @NonNull @ColumnInfo(name = "plan_json") public String planJson = "{}";
     @NonNull public String result = "";
     @NonNull public String error = "";
     public int attempt = 1;
-    public int maxSteps = 8;
-    public long tokenBudget = 0L;
-    public long createdAt = 0L;
-    public long updatedAt = 0L;
-    public long startedAt = 0L;
-    public long finishedAt = 0L;
+    @ColumnInfo(name = "max_steps") public int maxSteps = 8;
+    @ColumnInfo(name = "token_budget") public long tokenBudget = 0L;
+    @ColumnInfo(name = "created_at") public long createdAt = 0L;
+    @ColumnInfo(name = "updated_at") public long updatedAt = 0L;
+    @ColumnInfo(name = "started_at") public long startedAt = 0L;
+    @ColumnInfo(name = "finished_at") public long finishedAt = 0L;
 
     public AgentOSRunEntity() { }
 }
