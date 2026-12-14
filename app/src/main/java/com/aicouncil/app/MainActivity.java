@@ -1222,6 +1222,8 @@ public class MainActivity extends Activity {
             chatClient.cancelAll();
             webSearchService.cancelAll();
             providerModelsClient.cancelAll();
+            // Do not leave AgentOS's persisted run and Pipeline nodes in Running forever.
+            AgentOSWorkspaceStore.recoverInterruptedRun(this);
         }
         ocrCancelRequested = true;
         if (ocrModelManager != null) ocrModelManager.cancelActiveDownload();
