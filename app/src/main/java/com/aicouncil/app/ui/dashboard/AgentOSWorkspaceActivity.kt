@@ -86,6 +86,50 @@ private data class AiChatEntry(
     val reasoning: List<String> = emptyList()
 )
 
+internal object AgentOSTaskQueue {
+    private fun priorityRank(priority: String): Int = when (priority) {
+        "Urgent" -> 4
+        "High" -> 3
+        "Normal" -> 2
+        "Low" -> 1
+        else -> 0
+    }
+
+    fun filterAndSort(
+        tasks: List<AgentOSWorkspaceStore.TaskItem>,
+        query: String,
+        filter: String
+    ): List<AgentOSWorkspaceStore.TaskItem> {
+        val normalized = query.trim()
+        return tasks.asSequence()
+            .filter { task ->
+                when (filter) {
+                    "queue" -> task.status == "Queued" || task.status == "Paused"
+                    "running" -> task.status == "Running"
+                    "completed" -> task.status == "Completed"
+                    "failed" -> task.status == "Failed" || task.status == "Warning" || task.status == "Interrupted"
+                    else -> true
+                }
+            }
+            .filter { task ->
+                normalized.isBlank() ||
+                    task.title.contains(normalized, ignoreCase = true) ||
+                    task.prompt.contains(normalized, ignoreCase = true) ||
+                    task.id.contains(normalized, ignoreCase = true) ||
+                    task.agentId.contains(normalized, ignoreCase = true)
+            }
+            .sortedWith(
+                compareByDescending<AgentOSWorkspaceStore.TaskItem> { priorityRank(it.priority) }
+                    .thenByDescending { it.updatedAt }
+                    .thenByDescending { it.createdAt }
+            )
+            .toList()
+    }
+
+    fun countForFilter(tasks: List<AgentOSWorkspaceStore.TaskItem>, filter: String): Int =
+        filterAndSort(tasks, "", filter).size
+}
+
 class AgentOSWorkspaceActivity : ComponentActivity() {
     private var server: AgentOSLocalServer? = null
 
@@ -172,6 +216,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     var tab by rememberSaveable { mutableIntStateOf(2) } // Start on Pipeline / Battle-card like Canvas
     var revision by remember { mutableIntStateOf(0) }
     var taskDialog by remember { mutableStateOf(false) }
+    var editingTask by remember { mutableStateOf<AgentOSWorkspaceStore.TaskItem?>(null) }
     var nodeDialog by remember { mutableStateOf<AgentOSWorkspaceStore.PipelineNode?>(null) }
     var addNode by remember { mutableStateOf(false) }
     var agentDialog by remember { mutableStateOf<AgentOSWorkspaceStore.AgentProfile?>(null) }
@@ -334,6 +379,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                 1 -> TasksScreen(
                     tasks = tasks,
                     onAdd = { taskDialog = true },
+                    onEdit = { editingTask = it },
                     onCouncil = { activity.runCouncil(it.prompt, it.mode, it.id) },
                     onAgent = { activity.runAgent(it.prompt, it.agentId, it.id) },
                     onStatus = { item, state -> AgentOSWorkspaceStore.setTaskStatus(context, item.id, state); refresh() },
@@ -392,11 +438,37 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         }
     }
 
-    if (taskDialog) NewTaskDialog(profiles.filter { it.enabled }, AgentOSWorkspaceStore.getDefaultAgent(context),
-        { taskDialog = false }) { title, prompt, agent, priority, mode ->
+    if (taskDialog) TaskDialog(
+        existing = null,
+        profiles = profiles.filter { it.enabled },
+        default = AgentOSWorkspaceStore.getDefaultAgent(context),
+        onDismiss = { taskDialog = false }
+    ) { title, prompt, agent, priority, mode ->
         AgentOSWorkspaceStore.addTask(context, title, prompt, agent, priority, mode)
         taskDialog = false
         refresh()
+    }
+
+    editingTask?.let { selectedTask ->
+        TaskDialog(
+            existing = selectedTask,
+            profiles = profiles.filter { it.enabled },
+            default = selectedTask.agentId,
+            onDismiss = { editingTask = null }
+        ) { title, prompt, agent, priority, mode ->
+            AgentOSWorkspaceStore.updateTask(context, selectedTask.id) { current ->
+                current.copy(
+                    title = title.take(120),
+                    prompt = prompt.take(100000),
+                    agentId = agent,
+                    priority = priority,
+                    mode = mode.coerceIn(0, 4),
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+            editingTask = null
+            refresh()
+        }
     }
 
     if (nodeDialog != null || addNode) NodeDialog(
@@ -678,51 +750,144 @@ private fun MetricCard(modifier: Modifier, label: String, value: String, caption
 private fun TasksScreen(
     tasks: List<AgentOSWorkspaceStore.TaskItem>,
     onAdd: () -> Unit,
+    onEdit: (AgentOSWorkspaceStore.TaskItem) -> Unit,
     onCouncil: (AgentOSWorkspaceStore.TaskItem) -> Unit,
     onAgent: (AgentOSWorkspaceStore.TaskItem) -> Unit,
     onStatus: (AgentOSWorkspaceStore.TaskItem, String) -> Unit,
     onDelete: (AgentOSWorkspaceStore.TaskItem) -> Unit
 ) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("all") }
+    val filters = listOf(
+        "all" to "Все",
+        "queue" to "Очередь",
+        "running" to "В работе",
+        "completed" to "Готово",
+        "failed" to "Ошибки"
+    )
+    val visibleTasks = remember(tasks, query, filter) {
+        AgentOSTaskQueue.filterAndSort(tasks, query, filter)
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column {
                 Text("Tasks", color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("${tasks.count { it.status != "Completed" }} активных · ${tasks.count { it.status == "Completed" }} выполнено", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    "${tasks.count { it.status == "Queued" || it.status == "Paused" }} ожидают · " +
+                        "${tasks.count { it.status == "Running" }} выполняются · " +
+                        "${tasks.count { it.status == "Completed" }} завершено",
+                    color = AMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
             Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) {
                 Text("+ Задача")
             }
         }
-        if (tasks.isEmpty()) EmptyState("Очередь пуста", "Создайте задачу и отправьте её в Совет ИИ или автономного агента.")
-        tasks.forEach { task ->
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it.take(200) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Поиск по названию, описанию или ID") },
+            colors = osFieldColors()
+        )
+
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            filters.forEach { (key, label) ->
+                val count = AgentOSTaskQueue.countForFilter(tasks, key)
+                FilterChip(
+                    selected = filter == key,
+                    onClick = { filter = key },
+                    label = { Text("$label · $count") }
+                )
+            }
+        }
+
+        when {
+            tasks.isEmpty() -> EmptyState(
+                "Очередь пуста",
+                "Создайте задачу и отправьте её в Совет ИИ или автономного агента."
+            )
+            visibleTasks.isEmpty() -> EmptyState(
+                "Ничего не найдено",
+                "Измените запрос поиска или выберите другой фильтр."
+            )
+        }
+
+        visibleTasks.forEach { task ->
             OsCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(task.title, color = AText, fontWeight = FontWeight.Bold)
-                        Text("${task.priority} · ${task.agentId} · запусков: ${task.runCount}", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            "${task.priority} · ${task.agentId} · запусков: ${task.runCount}",
+                            color = AMuted,
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                     StatusPill(task.status)
                 }
-                Text(task.prompt, color = AMuted, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(
+                    task.prompt,
+                    color = AMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(
                         onClick = { onCouncil(task) },
                         modifier = Modifier.weight(1f),
+                        enabled = task.status != "Running",
                         colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
                     ) { Text("Совет ИИ") }
-                    OutlinedButton(onClick = { onAgent(task) }, modifier = Modifier.weight(1f)) { Text("Агент", color = AMint) }
+                    OutlinedButton(
+                        onClick = { onAgent(task) },
+                        modifier = Modifier.weight(1f),
+                        enabled = task.status != "Running"
+                    ) { Text("Агент", color = AMint) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (task.status != "Completed") {
-                        TextButton(onClick = { onStatus(task, "Completed") }) { Text("Выполнено", color = AMint) }
+                    TextButton(onClick = { onEdit(task) }, enabled = task.status != "Running") {
+                        Text("Изменить", color = AMint)
+                    }
+                    when (task.status) {
+                        "Queued" -> TextButton(onClick = { onStatus(task, "Paused") }) { Text("Пауза", color = AAmber) }
+                        "Paused" -> TextButton(onClick = { onStatus(task, "Queued") }) { Text("В очередь", color = AMint) }
+                        "Completed" -> Unit
+                        "Running" -> Text("Выполняется", color = AAmber, style = MaterialTheme.typography.labelSmall)
+                        else -> TextButton(onClick = { onStatus(task, "Queued") }) { Text("Повторить", color = AMint) }
+                    }
+                    if (task.status != "Completed" && task.status != "Running") {
+                        TextButton(onClick = { onStatus(task, "Completed") }) {
+                            Text("Завершить", color = AMint)
+                        }
                     }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { onDelete(task) }) { Text("Удалить", color = ARed) }
+                    TextButton(onClick = { onDelete(task) }, enabled = task.status != "Running") {
+                        Text("Удалить", color = ARed)
+                    }
                 }
                 if (task.result.isNotBlank()) {
                     Divider(color = ABorder)
                     Text("Последний результат", color = AGreenBright, style = MaterialTheme.typography.labelSmall)
-                    Text(task.result, color = AText, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        task.result,
+                        color = AText,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -1311,43 +1476,96 @@ private fun EnergyBridgeBanner(leftLabel: String, rightLabel: String, connected:
 }
 
 @Composable
-private fun NewTaskDialog(
+private fun TaskDialog(
+    existing: AgentOSWorkspaceStore.TaskItem?,
     profiles: List<AgentOSWorkspaceStore.AgentProfile>,
     default: String,
     onDismiss: () -> Unit,
-    onCreate: (String, String, String, String, Int) -> Unit
+    onSave: (String, String, String, String, Int) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var prompt by remember { mutableStateOf("") }
-    var agent by remember { mutableStateOf(default) }
-    var priority by remember { mutableStateOf("Normal") }
-    var mode by remember { mutableIntStateOf(3) }
+    var title by remember(existing?.id) { mutableStateOf(existing?.title ?: "") }
+    var prompt by remember(existing?.id) { mutableStateOf(existing?.prompt ?: "") }
+    var agent by remember(existing?.id) { mutableStateOf(existing?.agentId ?: default) }
+    var priority by remember(existing?.id) { mutableStateOf(existing?.priority ?: "Normal") }
+    var mode by remember(existing?.id) { mutableIntStateOf(existing?.mode ?: 3) }
+    val modeOptions = listOf(
+        0 to "Быстрый",
+        1 to "Совет",
+        2 to "Проверка",
+        3 to "Глубокий",
+        4 to "Автовыбор"
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Новая задача") },
+        title = { Text(if (existing == null) "Новая задача" else "Редактирование задачи") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                OutlinedTextField(title, { title = it.take(120) }, modifier = Modifier.fillMaxWidth(), label = { Text("Название") }, colors = osFieldColors())
-                OutlinedTextField(prompt, { prompt = it.take(100000) }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Описание") }, minLines = 4, colors = osFieldColors())
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                OutlinedTextField(
+                    title,
+                    { title = it.take(120) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Название") },
+                    singleLine = true,
+                    colors = osFieldColors()
+                )
+                OutlinedTextField(
+                    prompt,
+                    { prompt = it.take(100000) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                    label = { Text("Описание") },
+                    minLines = 4,
+                    colors = osFieldColors()
+                )
                 Text("Профиль агента", color = AMuted, style = MaterialTheme.typography.labelSmall)
-                profiles.forEach { profile ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = agent == profile.id, onClick = { agent = profile.id })
-                        Text(profile.name, color = AText)
+                if (profiles.isEmpty()) {
+                    Text("Нет включённых профилей. Включите профиль на вкладке Agent.", color = AAmber)
+                } else {
+                    profiles.forEach { profile ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = agent == profile.id, onClick = { agent = profile.id })
+                            Text(profile.name, color = AText)
+                        }
                     }
                 }
+                if (profiles.none { it.id == agent }) {
+                    Text("Выбранный профиль выключен. При желании выберите доступный.", color = AAmber, style = MaterialTheme.typography.bodySmall)
+                }
                 Text("Приоритет", color = AMuted, style = MaterialTheme.typography.labelSmall)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     listOf("Low", "Normal", "High", "Urgent").forEach { value ->
-                        FilterChip(selected = priority == value, onClick = { priority = value }, label = { Text(value) })
+                        FilterChip(
+                            selected = priority == value,
+                            onClick = { priority = value },
+                            label = { Text(value) }
+                        )
+                    }
+                }
+                Text("Режим AI Council", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    modeOptions.forEach { (value, label) ->
+                        FilterChip(
+                            selected = mode == value,
+                            onClick = { mode = value },
+                            label = { Text(label) }
+                        )
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(enabled = title.isNotBlank() || prompt.isNotBlank(), onClick = {
-                onCreate(title.ifBlank { prompt.take(60) }, prompt.ifBlank { title }, agent, priority, mode)
-            }) { Text("Создать") }
+                onSave(title.ifBlank { prompt.take(60) }, prompt.ifBlank { title }, agent, priority, mode)
+            }) { Text(if (existing == null) "Создать" else "Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )

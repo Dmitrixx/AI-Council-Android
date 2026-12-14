@@ -428,7 +428,7 @@ object AgentOSWorkspaceStore {
         val ready = (0..3).count { i -> !p.getString("url$i", "").isNullOrBlank() && !p.getString("model$i", "").isNullOrBlank() }
         return JSONObject().apply {
             put("ok", true); put("service", "AI Council AgentOS local workspace")
-            put("provider_slots_configured", ready); put("queued_tasks", tasks.count { it.status == "Queued" })
+            put("provider_slots_configured", ready); put("queued_tasks", tasks.count { it.status == "Queued" || it.status == "Paused" })
             put("running_tasks", tasks.count { it.status == "Running" }); put("pipeline_nodes", nodes.size)
             put("enabled_agents", profiles.count { it.enabled }); put("enabled_webhooks", hooks.count { it.enabled })
             put("mcp", getMcpSummary(context))

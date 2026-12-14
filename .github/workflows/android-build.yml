@@ -361,6 +361,8 @@ jobs:
           retention-days: 14
 
       - name: Publish signed release APK for every successful build
+        id: publish_release
+        continue-on-error: true
         if: steps.release_signing.outputs.available == 'true' && steps.release_signing.outputs.publish_available == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -403,3 +405,9 @@ jobs:
             fi
             gh release create "${release_args[@]}" "$asset" "$checksum"
           fi
+
+      - name: Report GitHub Release publication issue
+        if: steps.publish_release.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning::APK build and signing succeeded, but GitHub Release publication was denied or failed. Check RELEASE_TOKEN permissions (Contents: write). Debug and signed APK files remain available as workflow artifacts."
