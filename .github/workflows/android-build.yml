@@ -252,7 +252,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
 
       - name: JVM unit tests (agent mode)
         working-directory: ${{ steps.source.outputs.project_dir }}
@@ -326,7 +326,7 @@ jobs:
               echo "::notice::Signed release skipped for a fork PR because repository signing secrets are not exposed to fork workflows."
               exit 0
             fi
-            echo "::error::Release signing secrets are required: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+            echo "::error::Release signing secrets are required: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS."
             exit 1
           fi
           keystore="$RUNNER_TEMP/ai-council-release.p12"
@@ -346,13 +346,11 @@ jobs:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/ai-council-release.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           test -s "$ANDROID_KEYSTORE_PATH"
           : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD secret}"
           : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS secret}"
-          : "${ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD secret}"
           if [[ -f ./gradlew ]]; then chmod +x ./gradlew; ./gradlew --no-daemon --stacktrace assembleRelease
           else gradle --no-daemon --stacktrace assembleRelease; fi
           apk="app/build/outputs/apk/release/app-release.apk"
