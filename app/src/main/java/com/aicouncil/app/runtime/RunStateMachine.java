@@ -67,6 +67,7 @@ public final class RunStateMachine {
         return status == Status.COMPLETED
                 || status == Status.FAILED
                 || status == Status.CANCELLED
+                || status == Status.INTERRUPTED
                 || status == Status.TIMED_OUT;
     }
 
