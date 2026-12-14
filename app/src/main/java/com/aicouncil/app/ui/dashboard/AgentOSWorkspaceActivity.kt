@@ -142,6 +142,9 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Clear a persisted Running state after returning from a destroyed execution screen
+        // or after Android has recreated the app process.
+        AgentOSWorkspaceStore.recoverInterruptedRun(this)
         workspaceResumeListener?.invoke()
     }
 
