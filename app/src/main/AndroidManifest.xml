@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
-        android:label="AI Council"
+        android:label="AgentOS"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
@@ -10,18 +10,18 @@
 
         <activity
             android:name=".ui.dashboard.ComposeDashboardActivity"
-            android:exported="true">
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.dashboard.AgentOSWorkspaceActivity"
+            android:exported="true"
+            android:label="AgentOS"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name=".ui.dashboard.AgentOSWorkspaceActivity"
-            android:exported="false"
-            android:label="AgentOS Workspace"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
         <activity
             android:name=".MainActivity"
