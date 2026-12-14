@@ -91,6 +91,26 @@ check("Provider catalog reads existing four slots without copying credentials", 
 check("Provider catalog supports both existing encrypted secret encodings", all(marker in (ROOT / "app/src/main/java/com/aicouncil/app/ProviderSecretCodec.java").read_text(encoding="utf-8") for marker in ("SETTINGS_AES_GCM", "COUNCIL_AES_GCM_PACKED", "AICouncilKeyV4")))
 check("Provider secret and endpoint compatibility tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/ProviderSecretFormatTest.java").is_file() and (ROOT / "app/src/test/java/com/aicouncil/app/ProviderConfigRepositoryTest.java").is_file())
 check("RunStateMachine JVM tests cover run state transitions", (ROOT / "app/src/test/java/com/aicouncil/app/runtime/RunStateMachineTest.java").is_file())
+
+worker_source = ROOT / "app/src/main/java/com/aicouncil/app/AgentOSAgentWorker.java"
+scheduler_source = ROOT / "app/src/main/java/com/aicouncil/app/AgentOSAgentScheduler.java"
+background_policy = ROOT / "app/src/main/java/com/aicouncil/app/AgentOSBackgroundToolPolicy.java"
+background_policy_test = ROOT / "app/src/test/java/com/aicouncil/app/AgentOSBackgroundToolPolicyTest.java"
+worker = worker_source.read_text(encoding="utf-8") if worker_source.is_file() else ""
+scheduler = scheduler_source.read_text(encoding="utf-8") if scheduler_source.is_file() else ""
+tool_policy = background_policy.read_text(encoding="utf-8") if background_policy.is_file() else ""
+manifest_text = manifest_path.read_text(encoding="utf-8")
+check("AgentOS background runtime keeps minSdk 23 with compatible WorkManager 2.11.2", "minSdk 23" in gradle and "androidx.work:work-runtime:2.11.2" in gradle and "work-runtime:2.12.0" not in gradle)
+check("AgentOS WorkManager foreground service is declared with dataSync permissions", all(marker in manifest_text for marker in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "androidx.work.impl.foreground.SystemForegroundService", 'android:foregroundServiceType="dataSync"')))
+check("AgentOS background scheduler uses unique network-constrained work", all(marker in scheduler for marker in ("NetworkType.CONNECTED", "enqueueUniqueWork", "ExistingWorkPolicy.KEEP", "agentos-agent-run-")))
+check("AgentOS background agent has a foreground notification and explicit cancellation", all(marker in worker for marker in ("setForegroundAsync(", "createCancelPendingIntent(getId())", "isStopped()", "pauseRun(")))
+check("AgentOS background tool policy is read-only and allow-listed", background_policy.is_file() and all(marker in tool_policy for marker in ('"calculate"', '"web_search"', '"read_url"', "requiresConfirmation")) and "AgentOSBackgroundToolPolicy.requireAllowed(" in worker and background_policy_test.is_file())
+check("AgentOS background worker does not register MCP or webhook tools", all(marker not in worker for marker in ("new McpClient(", "UserWebhookTool", "mcpToken", "webhook_")))
+check("AgentOS WorkManager path is used only for single-agent tasks", "backgroundAgent = true" in workspace_entry and "AgentOSAgentScheduler.enqueue(applicationContext, runId)" in workspace_entry and 'startWithDurableRun(task, taskId, "multi_agent_review"' in workspace_entry and "backgroundAgent = true" not in workspace_entry[workspace_entry.find('startWithDurableRun(task, taskId, "multi_agent_review"'):workspace_entry.find("fun runAgent")])
+check("AgentOS background agent shares the real step counter with durable tool checkpoints", "final int[] currentStep = new int[]{0}" in worker and worker.count("currentStep))") >= 3 and "currentStep[0] = step" in worker)
+check("legacy Council recovery cannot interrupt a WorkManager agent run", "recoverInterruptedCouncilRun(this)" in workspace_entry and "pauseAgentRun(" in agent_entry and "recoverInterruptedRun(this)" not in agent_entry)
+check("legacy Council destruction recovers only the Council route", "recoverInterruptedCouncilRun(this)" in council_entry and "recoverInterruptedRun(this)" not in council_entry)
+
 check("Compose semantics test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file())
 check("serial IO executor smoke test exists", (ROOT / "tools/desktop_smoke/src/com/aicouncil/app/AppExecutorsSmokeTest.java").is_file())
 
