@@ -368,8 +368,22 @@ object AgentOSWorkspaceStore {
     @JvmStatic fun finishAgentRun(
         context: Context, taskId: String, task: String, result: String, error: String, interrupted: Boolean
     ) {
-        // The legacy store has one compatibility "active run" pointer. Do not let an older
-        // parallel Worker finish a newer task's pointer; the durable Room Run is per-task.
+        val finalStatus = when {
+            interrupted -> "Interrupted"
+            error.isNotBlank() -> "Warning"
+            else -> "Completed"
+        }
+        val now = System.currentTimeMillis()
+        if (taskId.isNotBlank()) {
+            // Update the matching legacy run record by task identity, not the single global
+            // active pointer. WorkManager may finish several different tasks concurrently.
+            saveRuns(context, getRuns(context).map { item ->
+                if (item.taskId == taskId && item.route == "agent" && item.status == "Running") {
+                    item.copy(status = finalStatus, finishedAt = now,
+                        resultPreview = (if (error.isNotBlank()) error else result).take(1000))
+                } else item
+            })
+        }
         val p = prefs(context)
         val activeTaskId = p.getString(ACTIVE_TASK_ID, "").orEmpty()
         val activeRoute = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
@@ -379,9 +393,9 @@ object AgentOSWorkspaceStore {
         }
         if (taskId.isNotBlank()) updateTask(context, taskId) { item ->
             when {
-                interrupted -> item.copy(status = "Paused", result = result.take(12000), updatedAt = System.currentTimeMillis())
-                error.isNotBlank() -> item.copy(status = "Failed", result = error.take(12000), updatedAt = System.currentTimeMillis())
-                else -> item.copy(status = "Completed", result = result.take(12000), updatedAt = System.currentTimeMillis())
+                interrupted -> item.copy(status = "Paused", result = result.take(12000), updatedAt = now)
+                error.isNotBlank() -> item.copy(status = "Failed", result = error.take(12000), updatedAt = now)
+                else -> item.copy(status = "Completed", result = result.take(12000), updatedAt = now)
             }
         }
     }
@@ -390,16 +404,16 @@ object AgentOSWorkspaceStore {
         val p = prefs(context)
         val activeTaskId = p.getString(ACTIVE_TASK_ID, "").orEmpty()
         val activeRoute = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
+        val now = System.currentTimeMillis()
+        if (taskId.isNotBlank()) {
+            saveRuns(context, getRuns(context).map { item ->
+                if (item.taskId == taskId && item.route == "agent" && item.status == "Running") {
+                    item.copy(status = "Paused", finishedAt = now, resultPreview = reason.take(1000))
+                } else item
+            })
+        }
         if (activeRoute == "agent" && activeTaskId == taskId) {
             val runId = p.getString(ACTIVE_RUN_ID, "").orEmpty()
-            val now = System.currentTimeMillis()
-            saveRuns(context, getRuns(context).map { r ->
-                if (r.id == runId) r.copy(
-                    status = "Paused",
-                    finishedAt = now,
-                    resultPreview = reason.take(1000)
-                ) else r
-            })
             p.edit().remove(ACTIVE_TASK_ID).remove(ACTIVE_RUN_ID).remove(ACTIVE_RUN_STARTED)
                 .remove(ACTIVE_RUN_ROUTE).remove(ACTIVE_STAGE).apply()
             appendConsole(context, "WARN", "Agent $runId paused: ${reason.take(180)}")
@@ -412,6 +426,11 @@ object AgentOSWorkspaceStore {
      * AgentOS is resumed only after the execution screen has left the foreground, so an
      * active persisted run at this point can no longer be assumed to be running.
      */
+    @JvmStatic fun recoverInterruptedCouncilRun(context: Context): Boolean {
+        if (activeRunRoute(context) != "council") return false
+        return recoverInterruptedRun(context)
+    }
+
     @JvmStatic fun recoverInterruptedRun(context: Context): Boolean {
         val p = prefs(context)
         val route = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
