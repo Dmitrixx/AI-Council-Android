@@ -45,6 +45,7 @@ public class RunStateMachineTest {
                 RunStateMachine.Status.COMPLETED,
                 RunStateMachine.Status.FAILED,
                 RunStateMachine.Status.CANCELLED,
+                RunStateMachine.Status.INTERRUPTED,
                 RunStateMachine.Status.TIMED_OUT}) {
             assertTrue(RunStateMachine.isTerminal(status));
             assertFalse(RunStateMachine.canTransition(status, RunStateMachine.Status.RUNNING));
