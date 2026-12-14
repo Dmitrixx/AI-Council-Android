@@ -36,6 +36,7 @@ class AgentOSLocalServer(
             active.set(true)
             lastError = ""
             AgentOSWorkspaceStore.setServerInitialized(appContext, true)
+            AgentOSWorkspaceStore.getOrCreateServerToken(appContext)
             acceptThread = Thread({ acceptLoop(socket) }, "AgentOS-HTTP-$port").apply {
                 isDaemon = true
                 start()
@@ -124,7 +125,7 @@ class AgentOSLocalServer(
                     return
                 }
                 val body = String(bodyBytes, StandardCharsets.UTF_8)
-                val (status, result) = route(method, path, body)
+                val (status, result) = route(method, path, headers, body)
                 respond(output, status, result)
             } catch (e: Exception) {
                 try {
@@ -135,11 +136,15 @@ class AgentOSLocalServer(
         }
     }
 
-    private fun route(method: String, path: String, body: String): Pair<Int, String> {
+    private fun route(method: String, path: String, headers: Map<String, String>, body: String): Pair<Int, String> {
         if (method == "OPTIONS") return 204 to ""
         if (method == "GET" && path == "/health") {
             return 200 to JSONObject().put("ok", true).put("service", "AI Council AgentOS")
-                .put("status", "healthy").toString()
+                .put("status", "healthy").put("auth", "bearer").toString()
+        }
+        if (!AgentOSBearerAuth.isAuthorized(headers["authorization"], AgentOSWorkspaceStore.getOrCreateServerToken(appContext))) {
+            AgentOSWorkspaceStore.appendConsole(appContext, "WARN", "401 Unauthorized on $method $path")
+            return 401 to jsonError("Unauthorized: Bearer token required")
         }
         if (method == "GET" && path == "/v1/status") return 200 to AgentOSWorkspaceStore.statusJson(appContext)
         if (method == "GET" && path == "/v1/tasks") return 200 to AgentOSWorkspaceStore.taskJson(appContext)
@@ -181,7 +186,7 @@ class AgentOSLocalServer(
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
         val reason = when (status) {
             200 -> "OK"; 202 -> "Accepted"; 204 -> "No Content"; 400 -> "Bad Request"
-            404 -> "Not Found"; 411 -> "Length Required"; 413 -> "Payload Too Large"
+            401 -> "Unauthorized"; 404 -> "Not Found"; 411 -> "Length Required"; 413 -> "Payload Too Large"
             422 -> "Unprocessable Entity"; 431 -> "Request Header Fields Too Large"
             else -> "Internal Server Error"
         }
@@ -191,7 +196,7 @@ class AgentOSLocalServer(
             "Connection: close\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
             "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n" +
-            "Access-Control-Allow-Headers: Content-Type\r\n\r\n"
+            "Access-Control-Allow-Headers: Content-Type, Authorization\r\n\r\n"
         out.write(head.toByteArray(StandardCharsets.UTF_8))
         if (bytes.isNotEmpty()) out.write(bytes)
         out.flush()
