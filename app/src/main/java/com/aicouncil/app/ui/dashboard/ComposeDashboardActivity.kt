@@ -427,7 +427,7 @@ private fun WorkspaceScreen(
                     selected = selectedTab == 4,
                     onClick = { selectedTab = 4 },
                     icon = { Text("⌘") },
-                    label = { Text("API") },
+                    label = { Text("Подкл.") },
                     modifier = Modifier.testTag("workspace.tab.integrations")
                 )
             }
@@ -717,15 +717,15 @@ private fun WorkspaceScreen(
                 when (selectedTab) {
                     0 -> DashboardHome(
                         configuredProviders = configuredProviders,
-                        providerModels = providerModels,
                         providerReady = providerReady,
                         latestResult = latestResult,
                         latestResultTask = latestResultTask,
+                        latestResultMode = latestResultMode,
+                        latestResultAt = latestResultAt,
+                        latestResultFailed = latestResultFailed,
+                        latestResultInterrupted = latestResultInterrupted,
                         onTask = { selectedTab = 1 },
-                        onCouncil = { selectedTab = 2 },
-                        onAgent = onAgent,
                         onIntegrations = { selectedTab = 4 },
-                        onHistory = { onSection(1) },
                         onOpenLatestResult = onOpenLatestResult
                     )
                     2 -> CouncilBoardScreen(
@@ -758,19 +758,31 @@ private fun WorkspaceScreen(
 @Composable
 private fun DashboardHome(
     configuredProviders: Int,
-    providerModels: List<String>,
     providerReady: List<Boolean>,
     latestResult: String,
     latestResultTask: String,
+    latestResultMode: Int,
+    latestResultAt: Long,
+    latestResultFailed: Boolean,
+    latestResultInterrupted: Boolean,
     onTask: () -> Unit,
-    onCouncil: () -> Unit,
-    onAgent: () -> Unit,
     onIntegrations: () -> Unit,
-    onHistory: () -> Unit,
     onOpenLatestResult: () -> Unit
 ) {
     val palette = LocalWorkspacePalette.current
-    var quickSearch by rememberSaveable { mutableStateOf("") }
+    val roleLabels = listOf("Основной", "Независимый", "Аудитор", "Координатор")
+    val resultState = when {
+        latestResultInterrupted -> "Остановлено · частичный ответ сохранён"
+        latestResultFailed -> "Завершено с предупреждением"
+        else -> "Ответ готов"
+    }
+    val resultDate = if (latestResultAt > 0L) {
+        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+            .format(Date(latestResultAt))
+    } else {
+        "Время не указано"
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -785,8 +797,17 @@ private fun DashboardHome(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("AI COUNCIL", color = palette.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("MULTI-AGENT COMMAND CENTER", color = palette.muted, style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        "AI COUNCIL",
+                        color = palette.text,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "MULTI-AGENT WORKSPACE",
+                        color = palette.muted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -796,7 +817,7 @@ private fun DashboardHome(
                 border = BorderStroke(1.dp, palette.statusStroke)
             ) {
                 Text(
-                    "●  СИСТЕМА ГОТОВА",
+                    "МОДЕЛИ $configuredProviders/4",
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                     color = palette.accent,
                     style = MaterialTheme.typography.labelSmall,
@@ -805,55 +826,18 @@ private fun DashboardHome(
             }
         }
 
-        OutlinedTextField(
-            value = quickSearch,
-            onValueChange = { quickSearch = it.take(80) },
-            modifier = Modifier.fillMaxWidth().testTag("workspace.quickSearch"),
-            singleLine = true,
-            placeholder = { Text("Поиск по задачам, агентам и API…", color = palette.muted) },
-            leadingIcon = { Text("⌕", color = palette.muted, style = MaterialTheme.typography.titleLarge) },
-            trailingIcon = {
-                if (quickSearch.isNotEmpty()) {
-                    TextButton(onClick = { quickSearch = "" }) { Text("×", color = palette.accent) }
-                }
-            },
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = palette.field,
-                unfocusedContainerColor = palette.field,
-                focusedBorderColor = palette.accent,
-                unfocusedBorderColor = palette.stroke,
-                focusedTextColor = palette.text,
-                unfocusedTextColor = palette.text,
-                cursorColor = palette.accent
-            )
-        )
-
-        if (quickSearch.isNotBlank()) {
-            val term = quickSearch.trim().lowercase()
-            val shortcuts = listOf(
-                Triple("Создать задачу", "задача", onTask),
-                Triple("Открыть совет", "совет", onCouncil),
-                Triple("Агентный режим", "агент", onAgent),
-                Triple("Интеграции API", "api", onIntegrations),
-                Triple("История", "история", onHistory)
-            ).filter { term in it.first.lowercase() || term in it.second }
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                shortcuts.forEach { item ->
-                    OutlinedButton(onClick = item.third) { Text(item.first, color = palette.text) }
-                }
-            }
-            if (shortcuts.isEmpty()) {
-                Text("Совпадений нет. Попробуйте: задача, совет, агент, API или история.", color = palette.muted, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("Командный центр", color = palette.text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Управляйте моделями, агентами и рабочими процессами из одного места.", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+            Text(
+                "Командный центр",
+                color = palette.text,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "Один рабочий процесс для задачи, экспертов и итогового ответа.",
+                color = palette.muted,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
 
         Card(
@@ -871,88 +855,180 @@ private fun DashboardHome(
                         )
                     )
                     .padding(15.dp),
-                verticalArrangement = Arrangement.spacedBy(13.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("WORKFLOW PIPELINE", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        Text("От задачи к проверенному ответу", color = palette.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text("LIVE", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "WORKFLOW · AI COUNCIL",
+                        color = palette.accent,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "От запроса к проверенному выводу",
+                        color = palette.text,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "4 этапа · 3 независимых эксперта и координатор",
+                        color = palette.muted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PipelineNode(Modifier.weight(1f), "01", "Задача", "Ввод запроса", palette.accent)
+                    PipelineNode(Modifier.weight(1f), "02", "Эксперты", "3 независимых ответа", palette.secondary)
                 }
                 Row(
                     Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PipelineNode(Modifier.weight(1f), "01", "Задача", "Ввод", palette.accent)
-                    Box(Modifier.width(7.dp).height(2.dp).background(palette.accent))
-                    PipelineNode(Modifier.weight(1f), "02", "Эксперты", "3 модели", palette.secondary)
-                    Box(Modifier.width(7.dp).height(2.dp).background(palette.accent))
-                    PipelineNode(Modifier.weight(1f), "03", "Аудит", "Факты", palette.roleBlue)
-                    Box(Modifier.width(7.dp).height(2.dp).background(palette.accent))
-                    PipelineNode(Modifier.weight(1f), "04", "Итог", "Ответ", palette.roleAmber)
+                    PipelineNode(Modifier.weight(1f), "03", "Аудит", "Факты и допущения", palette.roleBlue)
+                    PipelineNode(Modifier.weight(1f), "04", "Координатор", "Общий вывод", palette.roleAmber)
                 }
+
                 Button(
                     onClick = onTask,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp).testTag("workspace.pipeline.start"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                        .testTag("workspace.pipeline.start"),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.accentInk)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.accentInk
+                    )
                 ) {
-                    Text("Запустить workflow  →", fontWeight = FontWeight.Bold)
+                    Text("Создать задачу  →", fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Интеграции", color = palette.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onIntegrations) { Text("Все  →", color = palette.accent) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            ProviderTile(Modifier.weight(1f), "01 · ОСНОВНОЙ", "Основной эксперт", providerModels.getOrElse(0) { "" }, providerReady.getOrElse(0) { false }, palette)
-            ProviderTile(Modifier.weight(1f), "02 · НЕЗАВИСИМЫЙ", "Независимый эксперт", providerModels.getOrElse(1) { "" }, providerReady.getOrElse(1) { false }, palette)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            ProviderTile(Modifier.weight(1f), "03 · АУДИТОР", "Аудитор доказательств", providerModels.getOrElse(2) { "" }, providerReady.getOrElse(2) { false }, palette)
-            ProviderTile(Modifier.weight(1f), "04 · КООРДИНАТОР", "Координатор", providerModels.getOrElse(3) { "" }, providerReady.getOrElse(3) { false }, palette)
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            ActionTile(Modifier.weight(1f), "Агентный режим", "Инструменты, web и MCP", "◈", onAgent, palette)
-            ActionTile(
-                Modifier.weight(1f),
-                "Совет экспертов",
-                if (latestResult.isBlank()) "Команда готова к задаче" else latestResultTask.take(48),
-                "✧",
-                onCouncil,
-                palette
-            )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = palette.card),
+            border = BorderStroke(1.dp, palette.stroke),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "ПОДКЛЮЧЕНИЯ",
+                            color = palette.accent,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "$configuredProviders из 4 AI-слотов настроено",
+                            color = palette.text,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        "$configuredProviders/4",
+                        color = palette.accent,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    roleLabels.forEachIndexed { index, label ->
+                        val ready = providerReady.getOrElse(index) { false }
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            color = if (ready) palette.statusBackground else palette.cardRaised,
+                            shape = RoundedCornerShape(9.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (ready) palette.statusStroke else palette.stroke
+                            )
+                        ) {
+                            Text(
+                                label,
+                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 7.dp),
+                                color = if (ready) palette.accent else palette.muted,
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onIntegrations,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    border = BorderStroke(1.dp, palette.statusStroke),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Управлять подключениями  →", color = palette.accent)
+                }
+            }
         }
 
         if (latestResult.isNotBlank()) {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("workspace.dashboard.latestResult"),
                 color = palette.cardRaised,
-                shape = RoundedCornerShape(17.dp),
+                shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, palette.stroke),
                 onClick = onOpenLatestResult
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("ПОСЛЕДНИЙ РЕЗУЛЬТАТ", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    Text(latestResult.take(220), color = palette.text, style = MaterialTheme.typography.bodySmall)
-                    Text("Открыть отчёт экспертов  →", color = palette.accent, style = MaterialTheme.typography.labelMedium)
+                Column(
+                    Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "ПОСЛЕДНИЙ ЗАПУСК",
+                            color = palette.accent,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            resultDate,
+                            color = palette.muted,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    if (latestResultTask.isNotBlank()) {
+                        Text(
+                            latestResultTask.take(120),
+                            color = palette.text,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2
+                        )
+                    }
+                    Text(
+                        "${resultState} · ${Modes.getOrElse(latestResultMode) { "Совет" }}",
+                        color = if (latestResultFailed || latestResultInterrupted) palette.roleAmber else palette.muted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    Text(
+                        latestResult.take(240),
+                        color = palette.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 4
+                    )
+                    Text(
+                        "Открыть отчёт экспертов  →",
+                        color = palette.accent,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            OutlinedButton(onClick = onHistory, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, palette.stroke)) {
-                Text("История задач", color = palette.text)
-            }
-            OutlinedButton(onClick = onIntegrations, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, palette.stroke)) {
-                Text("Настройки API", color = palette.text)
             }
         }
     }
@@ -1013,33 +1089,6 @@ private fun ProviderTile(
                 Box(Modifier.size(7.dp).background(if (ready) palette.accent else palette.roleAmber, CircleShape))
                 Spacer(Modifier.width(5.dp))
                 Text(if (ready) "Подключён" else "Не настроен", color = if (ready) palette.accent else palette.roleAmber, style = MaterialTheme.typography.labelSmall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActionTile(
-    modifier: Modifier,
-    title: String,
-    subtitle: String,
-    symbol: String,
-    onClick: () -> Unit,
-    palette: WorkspacePalette
-) {
-    Surface(
-        modifier = modifier.heightIn(min = 92.dp),
-        color = palette.cardRaised,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, palette.stroke),
-        onClick = onClick
-    ) {
-        Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(symbol, color = palette.accent, style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, color = palette.text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(subtitle, color = palette.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2)
             }
         }
     }
