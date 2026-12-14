@@ -73,7 +73,15 @@ public final class AgentOSAgentWorker extends Worker {
         AgentOSRuntimeRepository runtime = new AgentOSRuntimeRepository(context);
         try {
             setForegroundAsync(createForegroundInfo(context)).get(15, TimeUnit.SECONDS);
-            if (isStopped()) return Result.retry();
+            if (isStopped()) {
+                AgentOSRunEntity stoppedBeforeStart = runtime.getRun(activeRunId);
+                if (stoppedBeforeStart != null) {
+                    pauseRun(context, runtime, activeRunId, stoppedBeforeStart.taskId,
+                            "Background work was stopped before the agent started");
+                }
+                completedNormally = true;
+                return Result.retry();
+            }
 
             AgentOSRunEntity run = runtime.getRun(activeRunId);
             if (run == null) {
