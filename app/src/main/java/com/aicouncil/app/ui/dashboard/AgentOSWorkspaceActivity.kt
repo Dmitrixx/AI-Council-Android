@@ -128,6 +128,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     var nodeDialog by remember { mutableStateOf<AgentOSWorkspaceStore.PipelineNode?>(null) }
     var addNode by remember { mutableStateOf(false) }
     var agentDialog by remember { mutableStateOf<AgentOSWorkspaceStore.AgentProfile?>(null) }
+    var messageAgent by remember { mutableStateOf<AgentOSWorkspaceStore.AgentProfile?>(null) }
     var webhookDialog by remember { mutableStateOf(false) }
     var consoleDialog by remember { mutableStateOf(false) }
     var commandDialog by remember { mutableStateOf(false) }
@@ -215,7 +216,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                     { agentDialog = it },
                     { profile, enabled -> AgentOSWorkspaceStore.saveProfile(context, profile.copy(enabled = enabled)); refresh() },
                     { AgentOSWorkspaceStore.setDefaultAgent(context, it); refresh() },
-                    { profile -> commandDialog = true; AgentOSWorkspaceStore.appendConsole(context, "INFO", "Selected agent profile: ${profile.id}") })
+                    { profile -> messageAgent = profile })
                 else -> IntegrationsScreen(context, hooks,
                     { activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("workspace_screen", 2)) },
                     { activity.startActivity(Intent(activity, AgentActivity::class.java)) },
@@ -250,6 +251,12 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         AgentOSWorkspaceStore.saveProfile(context, it)
         agentDialog = null
         refresh()
+    }
+
+    if (messageAgent != null) AgentMessageDialog(messageAgent!!, { messageAgent = null }) { prompt ->
+        val selected = messageAgent
+        messageAgent = null
+        if (selected != null) activity.runAgent(prompt, selected.id)
     }
 
     if (webhookDialog) WebhookDialog({ webhookDialog = false }) { name, url ->
@@ -751,6 +758,27 @@ private fun AgentDialog(profile: AgentOSWorkspaceStore.AgentProfile, onDismiss: 
                 systemPrompt = prompt, modelOverride = model.trim(), temperature = temperature))
         }) { Text("Сохранить") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
+}
+
+@Composable
+private fun AgentMessageDialog(
+    profile: AgentOSWorkspaceStore.AgentProfile,
+    onDismiss: () -> Unit,
+    onSend: (String) -> Unit
+) {
+    var prompt by remember(profile.id) { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Message ${profile.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(profile.description, color = AMuted, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(prompt, { prompt = it.take(100000) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                    label = { Text("Задача для агента") }, minLines = 4)
+            }
+        },
+        confirmButton = { TextButton(enabled = prompt.isNotBlank(), onClick = { onSend(prompt.trim()) }) { Text("Запустить агента") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
 }
 
 @Composable
