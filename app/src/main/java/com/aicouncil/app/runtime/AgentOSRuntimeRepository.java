@@ -32,6 +32,7 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
             String modelId,
             int maxSteps,
             long tokenBudget,
+            boolean deferStartUntilWorker,
             RunStartCallback callback) {
         if (context == null || callback == null) return false;
         final Context app = context.getApplicationContext();
@@ -49,8 +50,10 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
                         id.isEmpty() ? "manual-" + UUID.randomUUID() : id,
                         task, "", agent, provider, model, "{}", maxSteps, tokenBudget);
                 runId = run.id;
-                repository.transitionRun(runId, RunStateMachine.Status.PLANNING);
-                repository.transitionRun(runId, RunStateMachine.Status.RUNNING);
+                if (!deferStartUntilWorker) {
+                    repository.transitionRun(runId, RunStateMachine.Status.PLANNING);
+                    repository.transitionRun(runId, RunStateMachine.Status.RUNNING);
+                }
             } catch (Exception failure) {
                 error = "Не удалось сохранить запуск AgentOS: " + failure.getClass().getSimpleName();
             }
