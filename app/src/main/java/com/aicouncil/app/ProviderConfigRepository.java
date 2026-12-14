@@ -162,8 +162,24 @@ public final class ProviderConfigRepository {
 
     private static String normalizeEndpoint(String endpoint) {
         String value = clean(endpoint);
-        while (value.endsWith("/")) value = value.substring(0, value.length() - 1);
-        return value.toLowerCase(java.util.Locale.ROOT);
+        if (value.isEmpty()) return "";
+        try {
+            java.net.URL parsed = new java.net.URL(value);
+            String protocol = parsed.getProtocol().toLowerCase(java.util.Locale.ROOT);
+            if ((!protocol.equals("https") && !protocol.equals("http"))
+                    || parsed.getHost() == null || parsed.getHost().isEmpty()
+                    || parsed.getUserInfo() != null || parsed.getQuery() != null || parsed.getRef() != null) {
+                return "";
+            }
+            String path = parsed.getPath() == null ? "" : parsed.getPath();
+            while (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            int port = parsed.getPort();
+            if (port < 0) port = "https".equals(protocol) ? 443 : 80;
+            return protocol + "://" + parsed.getHost().toLowerCase(java.util.Locale.ROOT)
+                    + ":" + port + path;
+        } catch (Exception invalidEndpoint) {
+            return "";
+        }
     }
 
     private static String clean(String value) {
