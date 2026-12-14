@@ -386,6 +386,27 @@ object AgentOSWorkspaceStore {
         }
     }
 
+    @JvmStatic fun pauseAgentRun(context: Context, taskId: String, reason: String) {
+        val p = prefs(context)
+        val activeTaskId = p.getString(ACTIVE_TASK_ID, "").orEmpty()
+        val activeRoute = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
+        if (activeRoute == "agent" && taskId.isNotBlank() && activeTaskId == taskId) {
+            val runId = p.getString(ACTIVE_RUN_ID, "").orEmpty()
+            val now = System.currentTimeMillis()
+            saveRuns(context, getRuns(context).map { r ->
+                if (r.id == runId) r.copy(
+                    status = "Paused",
+                    finishedAt = now,
+                    resultPreview = reason.take(1000)
+                ) else r
+            })
+            p.edit().remove(ACTIVE_TASK_ID).remove(ACTIVE_RUN_ID).remove(ACTIVE_RUN_STARTED)
+                .remove(ACTIVE_RUN_ROUTE).remove(ACTIVE_STAGE).apply()
+            appendConsole(context, "WARN", "Agent $runId paused: ${reason.take(180)}")
+        }
+        if (taskId.isNotBlank()) setTaskStatus(context, taskId, "Paused")
+    }
+
     /**
      * Recovers a run whose execution Activity was destroyed or whose process was restarted.
      * AgentOS is resumed only after the execution screen has left the foreground, so an
