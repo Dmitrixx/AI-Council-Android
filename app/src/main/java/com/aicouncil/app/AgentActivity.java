@@ -599,17 +599,22 @@ public class AgentActivity extends Activity {
                 ProviderConfigRepository.getPrimaryProvider(this);
         if (primary == null) return;
 
+        SharedPreferences agentPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean hasStandaloneModel = !agentPrefs.getString("model", "").trim().isEmpty();
+        boolean profileOverridesModel = agentOsProfile != null
+                && !agentOsProfile.getModelOverride().trim().isEmpty();
         String endpoint = endpointEt.getText().toString().trim();
         String model = modelEt.getText().toString().trim();
-        boolean endpointIsDefault = endpoint.isEmpty()
-                || "https://api.openai.com/v1".equalsIgnoreCase(endpoint.replaceAll("/+$", ""));
-        if (model.isEmpty() && endpointIsDefault) {
+
+        // When the standalone Agent has no saved model, use the shared primary provider.
+        // Keep a profile-specific model override, but route it through that provider endpoint.
+        if (!hasStandaloneModel) {
             applyingSharedCredentials = true;
             endpointEt.setText(primary.endpoint());
-            modelEt.setText(primary.model());
+            if (!profileOverridesModel) modelEt.setText(primary.model());
             applyingSharedCredentials = false;
             endpoint = primary.endpoint();
-            model = primary.model();
+            model = modelEt.getText().toString().trim();
         }
 
         ProviderConfigRepository.ProviderConfig matching =
@@ -727,8 +732,11 @@ public class AgentActivity extends Activity {
     // ---------- UI-помощники ----------
 
     private void updateStatus() {
+        String source = usingSharedApiKey && sharedProviderSlot >= 0
+                ? " · общий провайдер №" + (sharedProviderSlot + 1) : "";
         statusTv.setText("Инструментов: " + registry.size() + " · контекст диалога: " + history.size()
-                + " сообщ. · действия, меняющие данные, и все MCP-инструменты требуют подтверждения");
+                + " сообщ." + source
+                + " · действия, меняющие данные, и все MCP-инструменты требуют подтверждения");
     }
 
     private void setRunning(boolean running) {
