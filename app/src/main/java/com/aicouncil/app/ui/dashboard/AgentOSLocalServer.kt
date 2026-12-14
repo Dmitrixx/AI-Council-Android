@@ -187,7 +187,7 @@ class AgentOSLocalServer(
         }
         val head = "HTTP/1.1 $status $reason\r\n" +
             "Content-Type: application/json; charset=utf-8\r\n" +
-            "Content-Length: \${bytes.size}\r\n" +
+            "Content-Length: ${bytes.size}\r\n" +
             "Connection: close\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
             "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n" +
