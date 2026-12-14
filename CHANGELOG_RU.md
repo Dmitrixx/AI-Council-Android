@@ -4,6 +4,16 @@
 - При старте открывается Home, а не legacy Pipeline Canvas.
 - Старый ComposeDashboard оставлен внутренним экраном совместимости на время миграции.
 - Добавлены целевая архитектура и поэтапный план AgentOS 5.0.
+- Добавлена независимая state machine для будущего Agent Runtime с тестами допустимых переходов, pause, approval, cancel, retry и terminal states.
+- Legacy engines пока не удалены: полезные функции и данные будут перенесены перед выводом старых экранов из эксплуатации.
+- VersionName 5.0.0-alpha.1 / base versionCode 278.
+
+# 5.0.0-alpha.1 — AgentOS становится единственной оболочкой
+
+- Единственный Android launcher переключён на AgentOS Workspace.
+- При старте открывается Home, а не legacy Pipeline Canvas.
+- Старый ComposeDashboard оставлен внутренним экраном совместимости на время миграции.
+- Добавлены целевая архитектура и поэтапный план AgentOS 5.0.
 - Legacy engines пока не удалены: полезные функции и данные будут перенесены перед выводом старых экранов из эксплуатации.
 - VersionName 5.0.0-alpha.1 / base versionCode 278.
 
