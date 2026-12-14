@@ -57,7 +57,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.aicouncil.app.AgentActivity
 import com.aicouncil.app.AgentOSAgentScheduler
-import com.aicouncil.app.ProviderConfigRepository
 import com.aicouncil.app.MainActivity
 import com.aicouncil.app.runtime.AgentOSRuntimeRepository
 import org.json.JSONArray
@@ -194,11 +193,8 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
         intent: Intent,
         backgroundAgent: Boolean = false
     ) {
-        val sharedProvider = ProviderConfigRepository.getPrimaryProvider(this)
-        val providerId = if (agentId == "multi_agent_review") "legacy-council"
-            else if (sharedProvider != null) "slot:${sharedProvider.slotIndex()}" else "agent-preferences"
-        val resolvedModelId = if (modelId.isNotBlank()) modelId
-            else if (agentId == "multi_agent_review") "" else sharedProvider?.model().orEmpty()
+        val providerId = if (agentId == "multi_agent_review") "legacy-council" else "primary"
+        val resolvedModelId = modelId
         val accepted = AgentOSRuntimeRepository.createAndStartRunAsync(
             applicationContext,
             taskId,
