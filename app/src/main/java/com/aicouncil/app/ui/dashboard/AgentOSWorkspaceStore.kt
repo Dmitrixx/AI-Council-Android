@@ -360,10 +360,18 @@ object AgentOSWorkspaceStore {
     @JvmStatic fun finishAgentRun(
         context: Context, taskId: String, task: String, result: String, error: String, interrupted: Boolean
     ) {
-        finishRun(context, task, if (error.isNotBlank()) error else result, error.isNotBlank(), interrupted, "agent")
+        // The legacy store has one compatibility "active run" pointer. Do not let an older
+        // parallel Worker finish a newer task's pointer; the durable Room Run is per-task.
+        val p = prefs(context)
+        val activeTaskId = p.getString(ACTIVE_TASK_ID, "").orEmpty()
+        val activeRoute = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
+        if (activeRoute == "agent" && (taskId.isBlank() || activeTaskId == taskId)) {
+            finishRun(context, task, if (error.isNotBlank()) error else result,
+                error.isNotBlank(), interrupted, "agent")
+        }
         if (taskId.isNotBlank()) updateTask(context, taskId) { item ->
             when {
-                interrupted -> item.copy(status = "Paused", updatedAt = System.currentTimeMillis())
+                interrupted -> item.copy(status = "Paused", result = result.take(12000), updatedAt = System.currentTimeMillis())
                 error.isNotBlank() -> item.copy(status = "Failed", result = error.take(12000), updatedAt = System.currentTimeMillis())
                 else -> item.copy(status = "Completed", result = result.take(12000), updatedAt = System.currentTimeMillis())
             }
