@@ -14,6 +14,80 @@ import java.util.UUID;
  * Run transitions and their trace event are committed in one Room transaction.
  */
 public final class AgentOSRuntimeRepository implements AutoCloseable {
+    public interface RunStartCallback {
+        /** Invoked on AgentOSRuntimeExecutor's background thread. */
+        void onReady(String runId, String error);
+    }
+
+    /**
+     * Creates and starts a durable Run before the legacy compatibility engine is opened.
+     * The callback is asynchronous and is never invoked on the caller's UI thread.
+     */
+    public static boolean createAndStartRunAsync(
+            Context context,
+            String taskId,
+            String taskSnapshot,
+            String agentId,
+            String providerId,
+            String modelId,
+            int maxSteps,
+            long tokenBudget,
+            RunStartCallback callback) {
+        if (context == null || callback == null) return false;
+        final Context app = context.getApplicationContext();
+        final String id = clean(taskId);
+        final String task = clean(taskSnapshot);
+        final String agent = clean(agentId);
+        final String provider = clean(providerId);
+        final String model = clean(modelId);
+        return AgentOSRuntimeExecutor.submit(() -> {
+            String runId = null;
+            String error = "";
+            try {
+                AgentOSRuntimeRepository repository = new AgentOSRuntimeRepository(app);
+                AgentOSRunEntity run = repository.createRun(
+                        id.isEmpty() ? "manual-" + UUID.randomUUID() : id,
+                        task, "", agent, provider, model, "{}", maxSteps, tokenBudget);
+                runId = run.id;
+                repository.transitionRun(runId, RunStateMachine.Status.PLANNING);
+                repository.transitionRun(runId, RunStateMachine.Status.RUNNING);
+            } catch (Exception failure) {
+                error = "Не удалось сохранить запуск AgentOS: " + failure.getClass().getSimpleName();
+            }
+            try { callback.onReady(runId, error); } catch (Exception ignored) { }
+        });
+    }
+
+    /** Persists a terminal execution result; safe to call more than once. */
+    public static boolean finishRunAsync(
+            Context context, String runId, RunStateMachine.Status terminalStatus,
+            String result, String error) {
+        if (context == null || clean(runId).isEmpty() || terminalStatus == null || !isFinished(terminalStatus)) {
+            return false;
+        }
+        final Context app = context.getApplicationContext();
+        final String id = runId.trim();
+        final String safeResult = clean(result);
+        final String safeError = clean(error);
+        return AgentOSRuntimeExecutor.submit(() -> {
+            try {
+                AgentOSRuntimeRepository repository = new AgentOSRuntimeRepository(app);
+                AgentOSRunEntity current = repository.getRun(id);
+                if (current == null) return;
+                RunStateMachine.Status previous = parseStatus(current.status);
+                if (!RunStateMachine.canTransition(previous, terminalStatus)) return;
+                repository.finishRun(id, terminalStatus, safeResult, safeError);
+            } catch (Exception failure) {
+                android.util.Log.e("AgentOSRuntime", "Unable to persist terminal run state", failure);
+            }
+        });
+    }
+
+    /** Marks an Activity-owned execution interrupted when its screen is destroyed. */
+    public static boolean interruptRunAsync(Context context, String runId, String reason) {
+        return finishRunAsync(context, runId, RunStateMachine.Status.INTERRUPTED, "", reason);
+    }
+
     private final AgentOSRuntimeDatabase database;
     private final AgentOSRuntimeDao dao;
 
@@ -187,6 +261,32 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
                     safeError.isEmpty() ? "STEP_COMPLETED" : "STEP_FAILED",
                     safeError.isEmpty() ? safeOutput : safeError, now);
             changed[0] = step;
+        });
+        return changed[0];
+    }
+
+    public synchronized AgentOSRunEntity finishRun(
+            String runId, RunStateMachine.Status terminalStatus, String result, String error) {
+        if (terminalStatus == null || !isFinished(terminalStatus)) {
+            throw new IllegalArgumentException("A terminal run status is required");
+        }
+        final AgentOSRunEntity[] changed = new AgentOSRunEntity[1];
+        final long now = System.currentTimeMillis();
+        database.runInTransaction(() -> {
+            AgentOSRunEntity current = requireRun(runId);
+            RunStateMachine.Status previous = parseStatus(current.status);
+            RunStateMachine.transition(previous, terminalStatus);
+            current.status = terminalStatus.name();
+            current.result = redact(result, 24000);
+            current.error = redact(error, 4000);
+            current.updatedAt = now;
+            current.finishedAt = now;
+            dao.updateRun(current);
+            appendEventInternal(runId, "", "RUN_FINISHED",
+                    jsonPayload("status", terminalStatus.name(),
+                            "hasResult", String.valueOf(!current.result.isEmpty()),
+                            "hasError", String.valueOf(!current.error.isEmpty())), now);
+            changed[0] = current;
         });
         return changed[0];
     }
