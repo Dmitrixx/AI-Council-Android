@@ -47,6 +47,6 @@ public abstract class AgentOSRuntimeDatabase extends RoomDatabase {
                 context.getApplicationContext(),
                 AgentOSRuntimeDatabase.class,
                 name
-        ).build();
+        ).allowMainThreadQueries().build();
     }
 }
