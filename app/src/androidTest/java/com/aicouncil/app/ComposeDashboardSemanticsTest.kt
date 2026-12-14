@@ -57,7 +57,9 @@ class ComposeDashboardSemanticsTest {
     fun fiveAnalysisModesAreVisible() {
         composeRule.onNodeWithTag("workspace.tab.task").performClick()
         (0..4).forEach { index ->
-            composeRule.onNodeWithTag("workspace.mode.$index").assertIsDisplayed()
+            composeRule.onNodeWithTag("workspace.mode.$index")
+                .performScrollTo()
+                .assertIsDisplayed()
         }
     }
 
