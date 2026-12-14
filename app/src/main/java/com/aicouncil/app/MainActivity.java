@@ -18,6 +18,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import com.aicouncil.app.ocr.OcrDocumentProcessor;
 import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
+import com.aicouncil.app.runtime.AgentOSRuntimeRepository;
+import com.aicouncil.app.runtime.RunStateMachine;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
@@ -1222,8 +1224,16 @@ public class MainActivity extends Activity {
             chatClient.cancelAll();
             webSearchService.cancelAll();
             providerModelsClient.cancelAll();
-            // Do not leave AgentOS's persisted run and Pipeline nodes in Running forever.
-            AgentOSWorkspaceStore.recoverInterruptedRun(this);
+            if (getIntent() != null
+                    && getIntent().getBooleanExtra("agentos_managed_run", false)) {
+                String runId = getIntent().getStringExtra("agentos_run_id");
+                if (runId != null && !runId.trim().isEmpty()) {
+                    AgentOSRuntimeRepository.interruptRunAsync(
+                            this, runId, "Council screen destroyed before execution completed");
+                }
+                // Keep the compatibility queue consistent; the durable Run has its own state.
+                AgentOSWorkspaceStore.recoverInterruptedRun(this);
+            }
         }
         ocrCancelRequested = true;
         if (ocrModelManager != null) ocrModelManager.cancelActiveDownload();
@@ -2958,6 +2968,9 @@ public class MainActivity extends Activity {
         final boolean agentOsManagedRun = getIntent() != null
                 && getIntent().getBooleanExtra("agentos_managed_run", false);
         final String agentOsTaskId = getIntent() == null ? "" : getIntent().getStringExtra("agentos_task_id");
+        final String agentOsRunId = getIntent() == null ? ""
+                : (getIntent().getStringExtra("agentos_run_id") == null
+                    ? "" : getIntent().getStringExtra("agentos_run_id"));
         final CouncilExecutionEngine.Callbacks executionCallbacks = new CouncilExecutionEngine.Callbacks() {
             @Override public boolean isCancelled() { return cancelRequested; }
             @Override public String callApi(int slot, String url, String modelId, String apiKey, String requestPrompt, String role) {
@@ -3027,6 +3040,14 @@ public class MainActivity extends Activity {
                 if (agentOsManagedRun) {
                     AgentOSWorkspaceStore.finishCouncilRun(
                             MainActivity.this, task, finalResult, hasFailure, resultWasInterrupted);
+                }
+                if (!agentOsRunId.isEmpty()) {
+                    RunStateMachine.Status terminal = resultWasInterrupted
+                            ? RunStateMachine.Status.CANCELLED
+                            : (hasFailure ? RunStateMachine.Status.FAILED : RunStateMachine.Status.COMPLETED);
+                    AgentOSRuntimeRepository.finishRunAsync(
+                            MainActivity.this, agentOsRunId, terminal, finalResult,
+                            hasFailure && !resultWasInterrupted ? finalResult : "");
                 }
                 if (resultWasInterrupted) setStatus("Остановлено пользователем. Частичный результат сохранён.", RED);
                 else setStatus((hasFailure ? "Завершено с предупреждением" : "Готово") + " · " + elapsedSeconds + " сек. · проверьте важные факты", hasFailure ? RED : TEAL);
