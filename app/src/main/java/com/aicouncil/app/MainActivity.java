@@ -39,7 +39,7 @@ public class MainActivity extends Activity {
     private Spinner themeSpinner;
     private static final String KEY_ALIAS = "AICouncilKeyV4";
     private static final String LEARNING_PROFILE_KEY = "adaptive_learning_profile_v1";
-    private static final String APP_VERSION = "4.4.2";
+    private static final String APP_VERSION = "5.0.0-alpha.1";
     private static final int REQUEST_SAVE_TEXT = 1401;
     private static final int REQUEST_SAVE_BACKUP = 1402;
     private static final int REQUEST_SAVE_MARKDOWN = 1408;
