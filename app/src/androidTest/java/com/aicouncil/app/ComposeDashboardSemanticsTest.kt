@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aicouncil.app.ui.dashboard.ComposeDashboardActivity
 import org.junit.Rule
@@ -44,30 +45,30 @@ class ComposeDashboardSemanticsTest {
         composeRule.onNodeWithText("Рабочее пространство").assertIsDisplayed()
         composeRule.onNodeWithText("ВАША ЗАДАЧА").assertIsDisplayed()
         composeRule.onNodeWithText("РЕЖИМ АНАЛИЗА").assertIsDisplayed()
-        composeRule.onNodeWithText("Состав команды").assertIsDisplayed()
-        composeRule.onNodeWithText("Запустить совет  →").assertIsDisplayed()
-        composeRule.onNodeWithText("Материалы").assertIsDisplayed()
+        composeRule.onNodeWithText("＋ Материалы").assertIsDisplayed()
         composeRule.onNodeWithText("Веб-поиск").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.taskInput").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.run").assertIsNotEnabled()
+        composeRule.onNodeWithText("Состав команды").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Запустить совет  →").performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun fiveAnalysisModesAreVisible() {
         composeRule.onNodeWithTag("workspace.tab.task").performClick()
-        composeRule.onNodeWithText("Быстрый").assertIsDisplayed()
-        composeRule.onNodeWithText("Совет").assertIsDisplayed()
-        composeRule.onNodeWithText("Проверка").assertIsDisplayed()
-        composeRule.onNodeWithText("Разбор").assertIsDisplayed()
-        composeRule.onNodeWithText("Авто").assertIsDisplayed()
+        (0..4).forEach { index ->
+            composeRule.onNodeWithTag("workspace.mode.$index").assertIsDisplayed()
+        }
     }
 
     @Test
     fun integrationsTabShowsRealProviderSlotsAndConfigurationAction() {
         composeRule.onNodeWithTag("workspace.tab.integrations").performClick()
         composeRule.onNodeWithText("Подключения").assertIsDisplayed()
-        composeRule.onNodeWithText("Настроить API-подключения  →").assertIsDisplayed()
         composeRule.onNodeWithText("Основной эксперт").assertIsDisplayed()
         composeRule.onNodeWithText("Координатор").assertIsDisplayed()
+        composeRule.onNodeWithText("Настроить API-подключения  →")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }
