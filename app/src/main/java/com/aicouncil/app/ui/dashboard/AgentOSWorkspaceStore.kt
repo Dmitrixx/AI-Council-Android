@@ -4,7 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 /** Durable local workspace state. API credentials remain in AI Council's encrypted settings. */
 object AgentOSWorkspaceStore {
@@ -23,7 +28,16 @@ object AgentOSWorkspaceStore {
     private const val ACTIVE_STAGE = "active_stage"
     private const val SERVER_INITIALIZED = "server_initialized"
     private const val SERVER_PORT = "server_port"
+    private const val SERVER_TOKEN = "server_token"
     private const val DEFAULT_AGENT = "default_agent"
+
+    private val eventRevision = AtomicLong(0L)
+    private val _events = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+    @JvmStatic val events: SharedFlow<Long> = _events.asSharedFlow()
+
+    @JvmStatic fun notifyChanged() {
+        _events.tryEmit(eventRevision.incrementAndGet())
+    }
     private const val MAX_TASKS = 100
     private const val MAX_RUNS = 30
     private const val MAX_NOTIFICATIONS = 50
@@ -126,6 +140,7 @@ object AgentOSWorkspaceStore {
             put("result", t.result.take(12000)); put("runCount", t.runCount)
         }) }
         prefs(context).edit().putString(TASKS, a.toString()).apply()
+        notifyChanged()
     }
 
     @JvmStatic fun getNodes(context: Context): List<PipelineNode> {
@@ -149,6 +164,7 @@ object AgentOSWorkspaceStore {
             put("enabled", n.enabled); put("payload", n.payload.take(12000)); put("order", i)
         }) }
         prefs(context).edit().putString(NODES, a.toString()).apply()
+        notifyChanged()
     }
 
     @JvmStatic fun getProfiles(context: Context): List<AgentProfile> {
@@ -179,9 +195,13 @@ object AgentOSWorkspaceStore {
             put("temperature", p.temperature.coerceIn(0f, 2f).toDouble()); put("enabled", p.enabled)
         }) }
         prefs(context).edit().putString(PROFILES, a.toString()).apply()
+        notifyChanged()
     }
     @JvmStatic fun getDefaultAgent(context: Context): String = prefs(context).getString(DEFAULT_AGENT, "general") ?: "general"
-    @JvmStatic fun setDefaultAgent(context: Context, id: String) { prefs(context).edit().putString(DEFAULT_AGENT, id).apply() }
+    @JvmStatic fun setDefaultAgent(context: Context, id: String) {
+        prefs(context).edit().putString(DEFAULT_AGENT, id).apply()
+        notifyChanged()
+    }
 
     @JvmStatic fun getIntegrations(context: Context): List<CustomIntegration> {
         return try {
@@ -223,6 +243,7 @@ object AgentOSWorkspaceStore {
             put("createdAt", item.createdAt); put("lastStatus", item.lastStatus); put("lastLatencyMs", item.lastLatencyMs)
         }) }
         prefs(context).edit().putString(INTEGRATIONS, a.toString()).apply()
+        notifyChanged()
     }
 
     @JvmStatic fun getNotifications(context: Context): List<Notice> {
@@ -242,6 +263,7 @@ object AgentOSWorkspaceStore {
             put("id", n.id); put("title", n.title); put("message", n.message); put("at", n.at); put("unread", n.unread)
         }) }
         prefs(context).edit().putString(NOTIFICATIONS, a.toString()).apply()
+        notifyChanged()
     }
     @JvmStatic fun markNotificationsRead(context: Context) {
         val a = JSONArray()
@@ -249,6 +271,7 @@ object AgentOSWorkspaceStore {
             put("id", n.id); put("title", n.title); put("message", n.message); put("at", n.at); put("unread", false)
         }) }
         prefs(context).edit().putString(NOTIFICATIONS, a.toString()).apply()
+        notifyChanged()
     }
     @JvmStatic fun unreadCount(context: Context): Int = getNotifications(context).count { it.unread }
 
@@ -270,6 +293,7 @@ object AgentOSWorkspaceStore {
             put("resultPreview", r.resultPreview.take(1000))
         }) }
         prefs(context).edit().putString(RUNS, a.toString()).apply()
+        notifyChanged()
     }
 
     @JvmStatic fun beginCouncilRun(context: Context, taskId: String, task: String) {
@@ -385,6 +409,7 @@ object AgentOSWorkspaceStore {
         val a = JSONArray()
         list.forEach { e -> a.put(JSONObject().apply { put("at", e.at); put("level", e.level); put("message", e.message) }) }
         prefs(context).edit().putString(CONSOLE, a.toString()).apply()
+        notifyChanged()
     }
     @JvmStatic fun getConsole(context: Context): List<ConsoleEntry> {
         return try {
@@ -395,16 +420,42 @@ object AgentOSWorkspaceStore {
             }
         } catch (_: Exception) { emptyList() }
     }
-    @JvmStatic fun clearConsole(context: Context) { prefs(context).edit().remove(CONSOLE).apply() }
+    @JvmStatic fun clearConsole(context: Context) {
+        prefs(context).edit().remove(CONSOLE).apply()
+        notifyChanged()
+    }
 
     @JvmStatic fun serverInitialized(context: Context): Boolean = prefs(context).getBoolean(SERVER_INITIALIZED, false)
-    @JvmStatic fun setServerInitialized(context: Context, value: Boolean) { prefs(context).edit().putBoolean(SERVER_INITIALIZED, value).apply() }
+    @JvmStatic fun setServerInitialized(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(SERVER_INITIALIZED, value).apply()
+        notifyChanged()
+    }
     @JvmStatic fun getServerPort(context: Context): Int = prefs(context).getInt(SERVER_PORT, 8787).coerceIn(1024, 65535)
-    @JvmStatic fun setServerPort(context: Context, port: Int) { prefs(context).edit().putInt(SERVER_PORT, port.coerceIn(1024, 65535)).apply() }
+    @JvmStatic fun setServerPort(context: Context, port: Int) {
+        prefs(context).edit().putInt(SERVER_PORT, port.coerceIn(1024, 65535)).apply()
+        notifyChanged()
+    }
+
+    @JvmStatic fun getOrCreateServerToken(context: Context): String {
+        val existing = prefs(context).getString(SERVER_TOKEN, "").orEmpty()
+        if (existing.length == 32 && existing.all { it in "0123456789abcdef" }) return existing
+        return rotateServerToken(context)
+    }
+
+    @JvmStatic fun rotateServerToken(context: Context): String {
+        val bytes = ByteArray(16)
+        SecureRandom().nextBytes(bytes)
+        val token = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        prefs(context).edit().putString(SERVER_TOKEN, token).apply()
+        appendConsole(context, "SERVER", "Bearer token rotated")
+        notifyChanged()
+        return token
+    }
 
     @JvmStatic fun markMcpConfigured(context: Context, url: String, count: Int) {
         prefs(context).edit().putString("mcp_last_url", url.take(500)).putInt("mcp_last_tool_count", count)
             .putLong("mcp_last_connected_at", System.currentTimeMillis()).apply()
+        notifyChanged()
     }
     @JvmStatic fun getMcpSummary(context: Context): String {
         val p = prefs(context); val url = p.getString("mcp_last_url", "") ?: ""
