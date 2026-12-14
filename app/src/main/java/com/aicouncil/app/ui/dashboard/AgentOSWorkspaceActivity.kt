@@ -9,7 +9,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -22,13 +34,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.aicouncil.app.AgentActivity
 import com.aicouncil.app.MainActivity
 import org.json.JSONArray
@@ -39,17 +65,26 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 
-private val ABackground = Color(0xFF07120B)
-private val ACard = Color(0xFF101C14)
-private val ARaised = Color(0xFF17271C)
-private val AField = Color(0xFF0B180F)
-private val AGreen = Color(0xFF45E58A)
+private val ABackground = Color(0xFF0A100C)
+private val ACard = Color(0xFF111914)
+private val ARaised = Color(0xFF16211A)
+private val AField = Color(0xFF0B140E)
+private val AGreen = Color(0xFF22C55E)
+private val AGreenBright = Color(0xFF34D399)
 private val AMint = Color(0xFF9BE9B7)
-private val AText = Color(0xFFF0F7F1)
-private val AMuted = Color(0xFF91A99A)
-private val ABorder = Color(0xFF294733)
+private val AText = Color(0xFFF3F7F4)
+private val AMuted = Color(0xFF8FA697)
+private val ABorder = Color(0xFF223A2B)
 private val AAmber = Color(0xFFF5C76E)
 private val ARed = Color(0xFFFF8585)
+private val ACyan = Color(0xFF38BDF8)
+
+private data class AiChatEntry(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val reasoning: List<String> = emptyList()
+)
 
 class AgentOSWorkspaceActivity : ComponentActivity() {
     private var server: AgentOSLocalServer? = null
@@ -92,6 +127,7 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
         if (server == null) server = AgentOSLocalServer(this)
         return server?.start() == true
     }
+
     fun stopServer() { server?.stop() }
     fun serverRunning() = server?.isRunning == true
     fun serverPort() = server?.port ?: AgentOSWorkspaceStore.getServerPort(this)
@@ -99,10 +135,11 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(7, 18, 11)
-        window.navigationBarColor = android.graphics.Color.rgb(7, 18, 11)
+        window.statusBarColor = android.graphics.Color.rgb(10, 16, 12)
+        window.navigationBarColor = android.graphics.Color.rgb(9, 14, 11)
         setContent { AgentOSTheme { AgentOSRoot(this) } }
     }
+
     override fun onDestroy() {
         server?.close()
         server = null
@@ -112,17 +149,27 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
 
 @Composable
 private fun AgentOSTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = AGreen, onPrimary = Color(0xFF052012), secondary = AMint,
-        background = ABackground, surface = ACard, surfaceVariant = ARaised,
-        onSurface = AText, onSurfaceVariant = AMuted, outline = ABorder, error = ARed
-    ), content = content)
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = AGreen,
+            onPrimary = Color(0xFF052012),
+            secondary = AMint,
+            background = ABackground,
+            surface = ACard,
+            surfaceVariant = ARaised,
+            onSurface = AText,
+            onSurfaceVariant = AMuted,
+            outline = ABorder,
+            error = ARed
+        ),
+        content = content
+    )
 }
 
 @Composable
 private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(2) } // Start on Pipeline / Battle-card like Canvas
     var revision by remember { mutableIntStateOf(0) }
     var taskDialog by remember { mutableStateOf(false) }
     var nodeDialog by remember { mutableStateOf<AgentOSWorkspaceStore.PipelineNode?>(null) }
@@ -135,8 +182,23 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     var noticeDialog by remember { mutableStateOf(false) }
     var settingsDialog by remember { mutableStateOf(false) }
     var serverState by remember { mutableStateOf(activity.serverRunning()) }
-    var serverLabel by remember { mutableStateOf("Сервер остановлен") }
+    var serverLabel by remember { mutableStateOf(if (activity.serverRunning()) "ONLINE :${activity.serverPort()}" else "SERVER: OFF") }
     var exportData by remember { mutableStateOf("") }
+
+    val chatEntries = remember {
+        mutableStateListOf(
+            AiChatEntry(
+                id = "init-1",
+                isUser = false,
+                text = "AgentOS Command Center готов. Команды управления выполняются локально; обычный текст добавляется в очередь и запускается через AI Council или автономного агента.",
+                reasoning = listOf(
+                    "1. Состояние задач и узлов читается из AgentOSWorkspaceStore.",
+                    "2. Настройки API и MCP остаются в существующих настройках AI Council."
+                )
+            )
+        )
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) try {
             context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(exportData) }
@@ -158,72 +220,174 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     val console = remember(revision) { AgentOSWorkspaceStore.getConsole(context) }
     val unread = remember(revision) { AgentOSWorkspaceStore.unreadCount(context) }
 
-    Scaffold(containerColor = ABackground,
+    Scaffold(
+        containerColor = ABackground,
         topBar = {
-            Row(Modifier.fillMaxWidth().background(ABackground).statusBarsPadding().padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp).background(Brush.radialGradient(listOf(AGreen, Color(0xFF17472B)), radius = 160f), CircleShape),
-                    contentAlignment = Alignment.Center) { Text("✳", color = Color(0xFF052012), fontWeight = FontWeight.Black) }
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("AgentOS", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
-                    Text("AI COUNCIL WORKSPACE", color = AMuted, style = MaterialTheme.typography.labelSmall)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(ABackground)
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { tab = 2 },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .background(Brush.radialGradient(listOf(AGreenBright, Color(0xFF144228))), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("✳", color = Color(0xFF041A0E), fontWeight = FontWeight.Black, fontSize = 16.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("AgentOS", color = AText, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
-                HeaderAction(">_") { consoleDialog = true }
-                HeaderAction("✦") { commandDialog = true }
-                HeaderAction(if (unread > 0) "●" else "♧") { noticeDialog = true }
-                HeaderAction("◉") { settingsDialog = true }
+
+                // Primary context action (▶ on Pipeline, + on others)
+                HeaderIconBtn(
+                    label = if (tab == 2) "▶" else "+",
+                    highlighted = true
+                ) {
+                    when (tab) {
+                        2 -> {
+                            val next = tasks.firstOrNull { it.status == "Queued" || it.status == "Paused" }
+                            if (next != null) activity.runCouncil(next.prompt, next.mode, next.id)
+                            else Toast.makeText(context, "Введите задачу в блоке запуска ниже", Toast.LENGTH_SHORT).show()
+                        }
+                        1 -> taskDialog = true
+                        4 -> webhookDialog = true
+                        else -> commandDialog = true
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                HeaderIconBtn(">_") { consoleDialog = true }
+                Spacer(Modifier.width(6.dp))
+                HeaderIconBtn("✦") { commandDialog = true }
+                Spacer(Modifier.width(6.dp))
+                Box {
+                    HeaderIconBtn("🔔") { noticeDialog = true }
+                    if (unread > 0) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(7.dp)
+                                .background(AGreenBright, CircleShape)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                HeaderIconBtn("◉") { settingsDialog = true }
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = Color(0xFF09150E)) {
-                listOf("Обзор" to "⌂", "Задачи" to "▤", "Pipeline" to "◇", "Агенты" to "◈", "Связи" to "⌘")
+            NavigationBar(containerColor = Color(0xFF090E0B), tonalElevation = 0.dp) {
+                listOf("Dashboard" to "⊞", "Task" to "☑", "Battle-card" to "⚔", "Agent" to "◈", "Integrations" to "❖")
                     .forEachIndexed { i, item ->
-                        NavigationBarItem(selected = tab == i, onClick = { tab = i },
-                            icon = { Text(item.second, fontWeight = FontWeight.Bold) },
-                            label = { Text(item.first, maxLines = 1) })
+                        NavigationBarItem(
+                            selected = tab == i,
+                            onClick = { tab = i },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = AGreenBright,
+                                selectedTextColor = AGreenBright,
+                                unselectedIconColor = AMuted,
+                                unselectedTextColor = AMuted,
+                                indicatorColor = AGreen.copy(alpha = 0.14f)
+                            ),
+                            icon = { Text(item.second, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+                            label = { Text(item.first, maxLines = 1, fontSize = 10.sp) }
+                        )
                     }
             }
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             when (tab) {
-                0 -> DashboardScreen(context, tasks, profiles, nodes, runs, hooks,
-                    { taskDialog = true }, { tab = 2 }, { tab = 1 },
-                    { activity.runCouncil(it.prompt, it.mode, it.id) },
-                    { activity.runAgent(it.prompt, it.agentId, it.id) })
-                1 -> TasksScreen(tasks, { taskDialog = true },
-                    { activity.runCouncil(it.prompt, it.mode, it.id) },
-                    { activity.runAgent(it.prompt, it.agentId, it.id) },
-                    { item, state -> AgentOSWorkspaceStore.setTaskStatus(context, item.id, state); refresh() },
-                    { item -> AgentOSWorkspaceStore.deleteTask(context, item.id); refresh() })
-                2 -> PipelineScreen(nodes, context.getSharedPreferences("agentos_workspace_v1", Context.MODE_PRIVATE),
-                    tasks.count { it.status == "Queued" }, { nodeDialog = it }, { addNode = true },
-                    {
+                0 -> DashboardScreen(
+                    context = context,
+                    tasks = tasks,
+                    profiles = profiles,
+                    nodes = nodes,
+                    runs = runs,
+                    hooks = hooks,
+                    onAdd = { taskDialog = true },
+                    onPipeline = { tab = 2 },
+                    onTasks = { tab = 1 },
+                    onOpenAi = { commandDialog = true },
+                    onCouncil = { activity.runCouncil(it.prompt, it.mode, it.id) },
+                    onAgent = { activity.runAgent(it.prompt, it.agentId, it.id) }
+                )
+                1 -> TasksScreen(
+                    tasks = tasks,
+                    onAdd = { taskDialog = true },
+                    onCouncil = { activity.runCouncil(it.prompt, it.mode, it.id) },
+                    onAgent = { activity.runAgent(it.prompt, it.agentId, it.id) },
+                    onStatus = { item, state -> AgentOSWorkspaceStore.setTaskStatus(context, item.id, state); refresh() },
+                    onDelete = { item -> AgentOSWorkspaceStore.deleteTask(context, item.id); refresh() }
+                )
+                2 -> PipelineScreen(
+                    nodes = nodes,
+                    prefs = context.getSharedPreferences("agentos_workspace_v1", Context.MODE_PRIVATE),
+                    queued = tasks.count { it.status == "Queued" },
+                    isRunning = runs.any { it.status == "Running" },
+                    onEdit = { nodeDialog = it },
+                    onAdd = { addNode = true },
+                    onExport = {
                         val json = JSONObject().put("schemaVersion", 1)
                             .put("nodes", JSONArray().apply {
                                 nodes.forEach { n ->
-                                    put(JSONObject().put("id", n.id).put("code", n.code).put("name", n.name)
-                                        .put("stage", n.stage).put("type", n.type).put("status", n.status)
-                                        .put("enabled", n.enabled).put("tag", n.tag).put("payload", JSONObject(n.payload)))
+                                    put(
+                                        JSONObject()
+                                            .put("id", n.id)
+                                            .put("code", n.code)
+                                            .put("name", n.name)
+                                            .put("stage", n.stage)
+                                            .put("type", n.type)
+                                            .put("status", n.status)
+                                            .put("enabled", n.enabled)
+                                            .put("tag", n.tag)
+                                            .put("payload", JSONObject(n.payload))
+                                    )
                                 }
                             }).toString(2)
                         export("agentos-pipeline.json", json)
                     },
-                    { activity.runCouncil(it, 3, "", nodes.any { n -> n.enabled && n.stage == "Api" }) })
-                3 -> AgentsScreen(profiles, AgentOSWorkspaceStore.getDefaultAgent(context),
-                    { agentDialog = it },
-                    { profile, enabled -> AgentOSWorkspaceStore.saveProfile(context, profile.copy(enabled = enabled)); refresh() },
-                    { AgentOSWorkspaceStore.setDefaultAgent(context, it); refresh() },
-                    { profile -> messageAgent = profile })
-                else -> IntegrationsScreen(context, hooks,
-                    { activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("workspace_screen", 2)) },
-                    { activity.startActivity(Intent(activity, AgentActivity::class.java)) },
-                    { webhookDialog = true },
-                    { hook, enabled -> AgentOSWorkspaceStore.setIntegrationEnabled(context, hook.id, enabled); refresh() },
-                    { hook -> AgentOSWorkspaceStore.removeIntegration(context, hook.id); refresh() },
-                    { hook -> testWebhook(context, hook) { refresh() } })
+                    onOpenAi = { commandDialog = true },
+                    onOpenConsole = { consoleDialog = true },
+                    onRun = { activity.runCouncil(it, 3, "", nodes.any { n -> n.enabled && n.stage == "Api" }) }
+                )
+                3 -> AgentsScreen(
+                    profiles = profiles,
+                    default = AgentOSWorkspaceStore.getDefaultAgent(context),
+                    onEdit = { agentDialog = it },
+                    onToggle = { profile, enabled -> AgentOSWorkspaceStore.saveProfile(context, profile.copy(enabled = enabled)); refresh() },
+                    onDefault = { AgentOSWorkspaceStore.setDefaultAgent(context, it); refresh() },
+                    onMessage = { profile -> messageAgent = profile }
+                )
+                else -> IntegrationsScreen(
+                    context = context,
+                    hooks = hooks,
+                    onManageModels = { activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("workspace_screen", 2)) },
+                    onManageAgent = { activity.startActivity(Intent(activity, AgentActivity::class.java)) },
+                    onAdd = { webhookDialog = true },
+                    onToggle = { hook, enabled -> AgentOSWorkspaceStore.setIntegrationEnabled(context, hook.id, enabled); refresh() },
+                    onDelete = { hook -> AgentOSWorkspaceStore.removeIntegration(context, hook.id); refresh() },
+                    onTest = { hook -> testWebhook(context, hook) { refresh() } }
+                )
             }
         }
     }
@@ -235,7 +399,9 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         refresh()
     }
 
-    if (nodeDialog != null || addNode) NodeDialog(nodeDialog, nodes.size,
+    if (nodeDialog != null || addNode) NodeDialog(
+        nodeDialog,
+        nodes.size,
         context.getSharedPreferences("agentos_workspace_v1", Context.MODE_PRIVATE).getBoolean("pipeline_locked", false),
         { nodeDialog = null; addNode = false },
         { saved ->
@@ -245,7 +411,8 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
             AgentOSWorkspaceStore.saveNodes(context, current)
             nodeDialog = null; addNode = false; refresh()
         },
-        { id -> AgentOSWorkspaceStore.saveNodes(context, nodes.filterNot { it.id == id }); nodeDialog = null; refresh() })
+        { id -> AgentOSWorkspaceStore.saveNodes(context, nodes.filterNot { it.id == id }); nodeDialog = null; refresh() }
+    )
 
     if (agentDialog != null) AgentDialog(agentDialog!!, { agentDialog = null }) {
         AgentOSWorkspaceStore.saveProfile(context, it)
@@ -264,21 +431,59 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
             AgentOSWorkspaceStore.addIntegration(context, name, url)
             webhookDialog = false
             refresh()
-        } catch (e: Exception) { Toast.makeText(context, e.message ?: "Некорректный URL", Toast.LENGTH_LONG).show() }
+        } catch (e: Exception) {
+            Toast.makeText(context, e.message ?: "Некорректный URL", Toast.LENGTH_LONG).show()
+        }
     }
 
-    if (consoleDialog) ConsoleDialog(console, serverState, serverLabel, { consoleDialog = false }) { command ->
-        val response = executeConsoleCommand(command, context, activity, ::refresh,
-            { running, label -> serverState = running; serverLabel = label },
-            { export("agentos-export.json", it) })
-        refresh()
-        response
-    }
+    if (consoleDialog) ConsoleDialog(
+        logs = console,
+        serverRunning = serverState,
+        serverLabel = serverLabel,
+        onDismiss = { consoleDialog = false },
+        onClear = { AgentOSWorkspaceStore.clearConsole(context); refresh() },
+        onCommand = { command ->
+            val response = executeConsoleCommand(
+                command, context, activity, ::refresh,
+                { running, label -> serverState = running; serverLabel = label },
+                { export("agentos-export.json", it) }
+            )
+            refresh()
+            response
+        }
+    )
 
-    if (commandDialog) CommandDialog({ commandDialog = false }) { prompt ->
+    if (commandDialog) CommandDialog(
+        entries = chatEntries,
+        subtitle = "${hooks.count { it.enabled }} connected · ${hooks.count { !it.enabled }} available",
+        onNewThread = {
+            chatEntries.clear()
+            chatEntries.add(
+                AiChatEntry(
+                    id = UUID.randomUUID().toString(),
+                    isUser = false,
+                    text = "Новая сессия AI Command Center открыта.",
+                    confidence = 98,
+                    reasoning = listOf("1. Контекст очищен.", "2. Подключены локальные интеграции.")
+                )
+            )
+        },
+        onDismiss = { commandDialog = false }
+    ) { prompt ->
+        chatEntries.add(AiChatEntry(UUID.randomUUID().toString(), isUser = true, text = prompt))
         val response = executeAiCommand(prompt, context, activity, ::refresh)
+        chatEntries.add(
+            AiChatEntry(
+                id = UUID.randomUUID().toString(),
+                isUser = false,
+                text = response,
+                reasoning = listOf(
+                    "1. Разбор команды через локальный маршрутизатор AgentOS.",
+                    "2. Синхронизация состояния с AgentOSWorkspaceStore."
+                )
+            )
+        )
         refresh()
-        response
     }
 
     if (noticeDialog) NoticeDialog(notices, { noticeDialog = false }) {
@@ -286,28 +491,55 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         refresh()
     }
 
-    if (settingsDialog) SettingsDialog(profiles, AgentOSWorkspaceStore.getDefaultAgent(context),
+    if (settingsDialog) SettingsDialog(
+        profiles,
+        AgentOSWorkspaceStore.getDefaultAgent(context),
         { settingsDialog = false },
         { AgentOSWorkspaceStore.setDefaultAgent(context, it); refresh() },
         {
             settingsDialog = false
             activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("workspace_screen", 2))
-        })
+        }
+    )
 }
 
 @Composable
-private fun HeaderAction(label: String, onClick: () -> Unit) {
-    Text(label, Modifier.clip(RoundedCornerShape(9.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
-        color = AMint, fontWeight = FontWeight.Bold)
+private fun HeaderIconBtn(label: String, highlighted: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick),
+        color = if (highlighted) Color(0xFF102518) else Color(0xFF141C17),
+        shape = RoundedCornerShape(11.dp),
+        border = BorderStroke(1.dp, if (highlighted) AGreenBright.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f))
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                color = if (highlighted) AGreenBright else AText,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (label == ">_") 12.sp else 14.sp,
+                fontFamily = if (label == ">_") FontFamily.Monospace else FontFamily.Default
+            )
+        }
+    }
 }
 
 @Composable
 private fun DashboardScreen(
-    context: Context, tasks: List<AgentOSWorkspaceStore.TaskItem>,
-    profiles: List<AgentOSWorkspaceStore.AgentProfile>, nodes: List<AgentOSWorkspaceStore.PipelineNode>,
-    runs: List<AgentOSWorkspaceStore.RunRecord>, hooks: List<AgentOSWorkspaceStore.CustomIntegration>,
-    onAdd: () -> Unit, onPipeline: () -> Unit, onTasks: () -> Unit,
-    onCouncil: (AgentOSWorkspaceStore.TaskItem) -> Unit, onAgent: (AgentOSWorkspaceStore.TaskItem) -> Unit
+    context: Context,
+    tasks: List<AgentOSWorkspaceStore.TaskItem>,
+    profiles: List<AgentOSWorkspaceStore.AgentProfile>,
+    nodes: List<AgentOSWorkspaceStore.PipelineNode>,
+    runs: List<AgentOSWorkspaceStore.RunRecord>,
+    hooks: List<AgentOSWorkspaceStore.CustomIntegration>,
+    onAdd: () -> Unit,
+    onPipeline: () -> Unit,
+    onTasks: () -> Unit,
+    onOpenAi: () -> Unit,
+    onCouncil: (AgentOSWorkspaceStore.TaskItem) -> Unit,
+    onAgent: (AgentOSWorkspaceStore.TaskItem) -> Unit
 ) {
     val settings = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     val providers = (0..3).count { i ->
@@ -315,29 +547,94 @@ private fun DashboardScreen(
     }
     val queued = tasks.count { it.status == "Queued" || it.status == "Paused" }
     val running = tasks.count { it.status == "Running" }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PageHeading("AUTONOMOUS WORKSPACE", "Командный центр", "Показатели вычисляются из локальных данных приложения.")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("Dashboard", color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("${hooks.count { it.enabled }} активных webhook · $providers/4 AI-слотов", color = AMuted, style = MaterialTheme.typography.labelSmall)
+            }
+            OutlinedButton(
+                onClick = onOpenAi,
+                border = BorderStroke(1.dp, AGreenBright.copy(alpha = 0.45f)),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = AGreen.copy(alpha = 0.14f))
+            ) {
+                Text("Ask AI", color = AGreenBright, fontSize = 12.sp)
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard(Modifier.weight(1f), "Очередь", queued.toString(), "ожидают", AGreen)
+            MetricCard(Modifier.weight(1f), "Очередь", queued.toString(), "ожидают", AGreenBright)
             MetricCard(Modifier.weight(1f), "Активно", running.toString(), "в работе", AAmber)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricCard(Modifier.weight(1f), "Агенты", profiles.count { it.enabled }.toString(), "профилей включено", AMint)
-            MetricCard(Modifier.weight(1f), "AI-слоты", "$providers/4", "настроено", AGreen)
+            MetricCard(Modifier.weight(1f), "Узлы", nodes.count { it.enabled }.toString(), "активных из ${nodes.size}", AGreenBright)
         }
+
+        // Sparkline card derived from real run records
         OsCard {
-            Text("WORKFLOW · AI COUNCIL", color = AGreen, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-            Text("Запрос → эксперты → аудит → координатор", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-            Text("${nodes.count { it.enabled }} активных узлов · ${nodes.size} в схеме", color = AMuted, style = MaterialTheme.typography.bodySmall)
-            Button(onClick = onPipeline, modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) {
-                Text("Открыть редактор pipeline")
+            val recent = runs.take(6).reversed()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Статусы последних запусков (${recent.size})", color = AText, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                Text(recent.lastOrNull()?.status ?: "No runs", color = AGreenBright, style = MaterialTheme.typography.labelSmall)
+            }
+            if (recent.isEmpty()) {
+                Text("Запустите задачу, чтобы увидеть последовательность статусов.", color = AMuted, style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("Высота точек условно отображает статус, а не качество ответа.", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Canvas(Modifier.fillMaxWidth().height(54.dp).padding(vertical = 4.dp)) {
+                    val scores = recent.map { r ->
+                        when (r.status.lowercase()) {
+                            "completed", "success" -> 0.94f
+                            "running" -> 0.78f
+                            "failed", "interrupted" -> 0.45f
+                            else -> 0.65f
+                        }
+                    }
+                    val stepX = if (scores.size > 1) size.width / (scores.size - 1) else size.width / 2f
+                    val path = Path()
+                    scores.forEachIndexed { idx, v ->
+                        val x = if (scores.size > 1) idx * stepX else size.width / 2f
+                        val y = size.height - (v * (size.height - 12f)) - 6f
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(path, color = AGreenBright, style = Stroke(width = 4f, cap = StrokeCap.Round))
+                    scores.forEachIndexed { idx, v ->
+                        val x = if (scores.size > 1) idx * stepX else size.width / 2f
+                        val y = size.height - (v * (size.height - 12f)) - 6f
+                        drawCircle(ABackground, radius = 7f, center = Offset(x, y))
+                        drawCircle(AGreenBright, radius = 4.5f, center = Offset(x, y))
+                    }
+                }
             }
         }
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF0D1D14), Color(0xFF0B2416), Color(0xFF0A1610))))
+                .border(1.dp, AGreenBright.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+                .padding(14.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("COUNCIL ROUTE", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                Text("Совет ИИ: запрос → эксперты → аудит → координатор", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("${nodes.count { it.enabled }} активных узлов · ${runs.size} запусков в истории", color = AMuted, style = MaterialTheme.typography.bodySmall)
+                Button(
+                    onClick = onPipeline,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
+                ) { Text("Открыть граф Pipeline", fontWeight = FontWeight.SemiBold) }
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             OutlinedButton(onClick = onAdd, modifier = Modifier.weight(1f)) { Text("+ Новая задача", color = AMint) }
             OutlinedButton(onClick = onTasks, modifier = Modifier.weight(1f)) { Text("Очередь задач →", color = AMint) }
         }
+
         OsCard {
             Text("Последние запуски", color = AText, fontWeight = FontWeight.Bold)
             if (runs.isEmpty()) Text("Запусков пока нет.", color = AMuted)
@@ -350,20 +647,22 @@ private fun DashboardScreen(
                     }
                     StatusPill(run.status)
                 }
-                if (run.resultPreview.isNotBlank()) Text(run.resultPreview, color = AMuted, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
+
         val next = tasks.firstOrNull { it.status == "Queued" || it.status == "Paused" }
         if (next != null) OsCard {
-            Text("Следующая задача", color = AGreen, style = MaterialTheme.typography.labelSmall)
+            Text("Следующая задача", color = AGreenBright, style = MaterialTheme.typography.labelSmall)
             Text(next.title, color = AText, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onCouncil(next) }, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) { Text("Совет ИИ") }
+                Button(
+                    onClick = { onCouncil(next) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
+                ) { Text("Совет ИИ") }
                 OutlinedButton(onClick = { onAgent(next) }, modifier = Modifier.weight(1f)) { Text("Агент", color = AMint) }
             }
         }
-        Text("${hooks.count { it.enabled }} активных webhook · ${hooks.size} сохранено", color = AMuted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -378,55 +677,53 @@ private fun MetricCard(modifier: Modifier, label: String, value: String, caption
 
 @Composable
 private fun TasksScreen(
-    tasks: List<AgentOSWorkspaceStore.TaskItem>, onAdd: () -> Unit,
-    onCouncil: (AgentOSWorkspaceStore.TaskItem) -> Unit, onAgent: (AgentOSWorkspaceStore.TaskItem) -> Unit,
-    onStatus: (AgentOSWorkspaceStore.TaskItem, String) -> Unit, onDelete: (AgentOSWorkspaceStore.TaskItem) -> Unit
+    tasks: List<AgentOSWorkspaceStore.TaskItem>,
+    onAdd: () -> Unit,
+    onCouncil: (AgentOSWorkspaceStore.TaskItem) -> Unit,
+    onAgent: (AgentOSWorkspaceStore.TaskItem) -> Unit,
+    onStatus: (AgentOSWorkspaceStore.TaskItem, String) -> Unit,
+    onDelete: (AgentOSWorkspaceStore.TaskItem) -> Unit
 ) {
-    var filter by rememberSaveable { mutableStateOf("Все") }
-    val visible = when (filter) {
-        "Активные" -> tasks.filter { it.status in listOf("Queued", "Running", "Paused") }
-        "Завершённые" -> tasks.filter { it.status in listOf("Completed", "Failed") }
-        else -> tasks
-    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PageHeading("TASK QUEUE", "Очередь задач", "Добавление, фильтрация, повторный запуск и сохранение результата.")
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Все", "Активные", "Завершённые").forEach { choice ->
-                    FilterChip(selected = filter == choice, onClick = { filter = choice }, label = { Text(choice) })
-                }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("Tasks", color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("${tasks.count { it.status != "Completed" }} активных · ${tasks.count { it.status == "Completed" }} выполнено", color = AMuted, style = MaterialTheme.typography.labelSmall)
             }
-            Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) { Text("+") }
+            Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) {
+                Text("+ Задача")
+            }
         }
-        if (visible.isEmpty()) EmptyState("Очередь пуста", "Добавьте задачу для запуска через AI Council или автономного агента.")
-        visible.forEach { task ->
+        if (tasks.isEmpty()) EmptyState("Очередь пуста", "Создайте задачу и отправьте её в Совет ИИ или автономного агента.")
+        tasks.forEach { task ->
             OsCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(task.title, modifier = Modifier.weight(1f), color = AText, fontWeight = FontWeight.Bold)
+                    Column(Modifier.weight(1f)) {
+                        Text(task.title, color = AText, fontWeight = FontWeight.Bold)
+                        Text("${task.priority} · ${task.agentId} · запусков: ${task.runCount}", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                    }
                     StatusPill(task.status)
                 }
-                Text(task.prompt, color = AMuted, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                Text("${task.priority} · режим ${task.mode} · запусков ${task.runCount}", color = AMuted, style = MaterialTheme.typography.labelSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Button(onClick = { onCouncil(task) }, modifier = Modifier.weight(1f), enabled = task.status != "Running",
-                        colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) { Text("Совет ИИ") }
-                    OutlinedButton(onClick = { onAgent(task) }, modifier = Modifier.weight(1f), enabled = task.status != "Running") {
-                        Text("Агент", color = AMint)
-                    }
+                Text(task.prompt, color = AMuted, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = { onCouncil(task) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
+                    ) { Text("Совет ИИ") }
+                    OutlinedButton(onClick = { onAgent(task) }, modifier = Modifier.weight(1f)) { Text("Агент", color = AMint) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (task.status == "Completed" || task.status == "Failed") {
-                        TextButton(onClick = { onStatus(task, "Queued") }) { Text("Вернуть в очередь", color = AMint) }
-                    } else if (task.status != "Running") {
-                        TextButton(onClick = { onStatus(task, "Completed") }) { Text("Отметить выполненной", color = AMint) }
+                    if (task.status != "Completed") {
+                        TextButton(onClick = { onStatus(task, "Completed") }) { Text("Выполнено", color = AMint) }
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { onDelete(task) }) { Text("Удалить", color = ARed) }
                 }
                 if (task.result.isNotBlank()) {
                     Divider(color = ABorder)
-                    Text("Последний результат", color = AGreen, style = MaterialTheme.typography.labelSmall)
-                    Text(task.result, color = AText, style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                    Text("Последний результат", color = AGreenBright, style = MaterialTheme.typography.labelSmall)
+                    Text(task.result, color = AText, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -438,96 +735,403 @@ private fun PipelineScreen(
     nodes: List<AgentOSWorkspaceStore.PipelineNode>,
     prefs: android.content.SharedPreferences,
     queued: Int,
+    isRunning: Boolean,
     onEdit: (AgentOSWorkspaceStore.PipelineNode) -> Unit,
     onAdd: () -> Unit,
     onExport: () -> Unit,
+    onOpenAi: () -> Unit,
+    onOpenConsole: () -> Unit,
     onRun: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var query by rememberSaveable { mutableStateOf("") }
-    var stage by rememberSaveable { mutableStateOf("All") }
+    var stage by rememberSaveable { mutableStateOf("Trigger") }
     var task by rememberSaveable { mutableStateOf("") }
     var locked by remember { mutableStateOf(prefs.getBoolean("pipeline_locked", false)) }
-    var badges by remember { mutableStateOf(prefs.getBoolean("show_stage_badges", true)) }
-    var name by remember { mutableStateOf(prefs.getString("pipeline_name", "AI Council Research Pipeline") ?: "AI Council Research Pipeline") }
+    var badges by remember { mutableStateOf(prefs.getBoolean("show_stage_badges", false)) }
+    var name by remember { mutableStateOf(prefs.getString("pipeline_name", "Workflow Agent Research Pipeline") ?: "Workflow Agent Research Pipeline") }
     var rename by remember { mutableStateOf(false) }
-    val stages = listOf("All", "Trigger", "Agent", "Api", "Condition", "Output")
-    val visible = nodes.filter { (stage == "All" || stage == it.stage) &&
-        (query.isBlank() || it.code.contains(query, true) || it.name.contains(query, true) || it.type.contains(query, true)) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PageHeading("WORKFLOW AGENT RESEARCH", "Pipeline editor", "Редактируемые узлы связаны с реальными этапами выполнения AI Council.")
-        OsCard {
-            Text(name, color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-            Text("${nodes.count { it.enabled }} включено из ${nodes.size} · ожидают задач: $queued", color = AMuted, style = MaterialTheme.typography.labelSmall)
-            OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Поиск узлов") }, colors = osFieldColors())
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                stages.forEach { value -> FilterChip(selected = stage == value, onClick = { stage = value }, label = { Text(if (value == "All") "Все" else value) }) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                OutlinedButton(onClick = { locked = !locked; prefs.edit().putBoolean("pipeline_locked", locked).apply() }, modifier = Modifier.weight(1f)) {
-                    Text(if (locked) "Разблокировать" else "Lock", color = AMint)
+    var showRunInput by remember { mutableStateOf(false) }
+
+    val stages = listOf("Trigger", "Agent", "Api", "Condition", "Output", "All")
+    val visible = nodes.filter {
+        query.isBlank() || it.code.contains(query, true) || it.name.contains(query, true) || it.type.contains(query, true)
+    }
+
+    val nodeBounds = remember { mutableStateMapOf<String, Rect>() }
+    var canvasBounds by remember { mutableStateOf<Rect?>(null) }
+    val dashPhase by rememberInfiniteTransition(label = "flow").animateFloat(
+        initialValue = 0f,
+        targetValue = -24f,
+        animationSpec = infiniteRepeatable(tween(750, easing = LinearEasing), RepeatMode.Restart),
+        label = "dash"
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PageHeading("PIPELINE VIEW", "Pipeline", "Редактор визуальной схемы. Запуск задачи передаётся в AI Council (режим «Глубокий анализ»); произвольный DAG из узлов пока не исполняется.")
+        // Search Bar + Settings
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text("Search For anything", color = AMuted, fontSize = 13.sp) },
+                colors = osFieldColors(),
+                shape = RoundedCornerShape(14.dp)
+            )
+            HeaderIconBtn("⚙") { showRunInput = !showRunInput }
+        }
+
+        // Pipeline Title
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(name, color = AText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (locked) StatusPill("Locked")
+        }
+
+        // Stage Tabs (Underline style matching Canvas)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            stages.forEach { st ->
+                val active = stage == st
+                Column(
+                    Modifier
+                        .clickable { stage = st }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        if (st == "All") "All" else st,
+                        color = if (active) AText else AMuted,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        Modifier
+                            .width(36.dp)
+                            .height(2.dp)
+                            .background(if (active) AGreenBright else Color.Transparent, CircleShape)
+                    )
                 }
-                OutlinedButton(onClick = { badges = !badges; prefs.edit().putBoolean("show_stage_badges", badges).apply() }, modifier = Modifier.weight(1f)) {
-                    Text("Badges", color = AMint)
-                }
-                OutlinedButton(onClick = { rename = true }, modifier = Modifier.weight(1f)) { Text("Rename", color = AMint) }
             }
         }
-        visible.forEachIndexed { index, node ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(30.dp).background(ARaised, CircleShape), contentAlignment = Alignment.Center) {
-                    Text("${node.order + 1}", color = AGreen, fontWeight = FontWeight.Bold)
+
+        // Dot-Matrix Node Graph Canvas
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF0B130E))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                .padding(10.dp)
+        ) {
+            Canvas(Modifier.matchParentSize().onGloballyPositioned { canvasBounds = it.boundsInRoot() }) {
+                // Dotted matrix background
+                val spacing = 14.dp.toPx()
+                var x = spacing / 2f
+                while (x < size.width) {
+                    var y = spacing / 2f
+                    while (y < size.height) {
+                        drawCircle(AGreenBright.copy(alpha = 0.14f), radius = 1.1.dp.toPx(), center = Offset(x, y))
+                        y += spacing
+                    }
+                    x += spacing
                 }
-                Spacer(Modifier.width(8.dp))
-                OsCard(Modifier.weight(1f).clickable(enabled = !locked) { onEdit(node) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            if (badges) Text(node.stage.uppercase(), color = AGreen, style = MaterialTheme.typography.labelSmall)
-                            Text(node.name, color = AText, fontWeight = FontWeight.Bold)
-                            Text("${node.code} · ${node.type}", color = AMuted, style = MaterialTheme.typography.labelSmall)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            StatusPill(node.status)
-                            StatusPill(if (node.enabled) node.tag else "Disabled")
+
+                // Dynamic cubic Bezier connectors between nodes
+                val ordered = visible.take(5)
+                if (ordered.size >= 3) {
+                    val pairs = buildList {
+                        add(ordered[0].id to ordered[2].id)
+                        add(ordered[1].id to ordered[2].id)
+                        if (ordered.size >= 4) add(ordered[2].id to ordered[3].id)
+                        if (ordered.size >= 5) add(ordered[2].id to ordered[4].id)
+                    }
+                    val effect = if (isRunning) PathEffect.dashPathEffect(floatArrayOf(12f, 12f), dashPhase) else null
+                    pairs.forEach { (fromId, toId) ->
+                        val a = nodeBounds[fromId]
+                        val b = nodeBounds[toId]
+                        val canvasRect = canvasBounds
+                        if (a != null && b != null && canvasRect != null) {
+                            // Node and canvas positions are both measured in root coordinates.
+                            val startX = a.center.x - canvasRect.left
+                            val startY = a.bottom - canvasRect.top
+                            val endX = b.center.x - canvasRect.left
+                            val endY = b.top - canvasRect.top
+                            val midY = (startY + endY) / 2f
+                            val p = Path().apply {
+                                moveTo(startX, startY)
+                                cubicTo(startX, midY, endX, midY, endX, endY)
+                            }
+                            drawPath(
+                                p,
+                                color = AGreenBright.copy(alpha = 0.58f),
+                                style = Stroke(width = 2.dp.toPx(), pathEffect = effect)
+                            )
                         }
                     }
-                    Text(node.payload.take(120), color = AMuted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
-                    if (!locked) Text("Открыть Node Inspector →", color = AMint, style = MaterialTheme.typography.labelSmall)
                 }
             }
-            if (index != visible.lastIndex) Text("↓", color = AGreen, modifier = Modifier.padding(start = 40.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (visible.isEmpty()) {
+                    EmptyState("Узлы не найдены", "Сбросьте поиск или добавьте новый узел.")
+                } else {
+                    // Top Row (first 2 nodes)
+                    if (visible.size >= 2) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CanvasNodeCard(visible[0], stage, badges, locked, Modifier.weight(1f),
+                                { nodeBounds[visible[0].id] = it }) { onEdit(visible[0]) }
+                            CanvasNodeCard(visible[1], stage, badges, locked, Modifier.weight(1f),
+                                { nodeBounds[visible[1].id] = it }) { onEdit(visible[1]) }
+                        }
+                    } else {
+                        CanvasNodeCard(visible[0], stage, badges, locked, Modifier.fillMaxWidth(0.55f).align(Alignment.CenterHorizontally),
+                            { nodeBounds[visible[0].id] = it }) { onEdit(visible[0]) }
+                    }
+
+                    // Center Node (3rd node)
+                    if (visible.size >= 3) {
+                        CanvasNodeCard(visible[2], stage, badges, locked, Modifier.fillMaxWidth(0.56f).align(Alignment.CenterHorizontally),
+                            { nodeBounds[visible[2].id] = it }) { onEdit(visible[2]) }
+                    }
+
+                    // Bottom Row (4th & 5th nodes)
+                    if (visible.size >= 4) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CanvasNodeCard(visible[3], stage, badges, locked, Modifier.weight(1f),
+                                { nodeBounds[visible[3].id] = it }) { onEdit(visible[3]) }
+                            if (visible.size >= 5) {
+                                CanvasNodeCard(visible[4], stage, badges, locked, Modifier.weight(1f),
+                                    { nodeBounds[visible[4].id] = it }) { onEdit(visible[4]) }
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Extra nodes (6+)
+                    visible.drop(5).chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { extra ->
+                                CanvasNodeCard(extra, stage, badges, locked, Modifier.weight(1f),
+                                    { nodeBounds[extra.id] = it }) { onEdit(extra) }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                // + Add Node Circle Button
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Surface(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !locked, onClick = onAdd),
+                        color = Color(0xFF13261B),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, AGreenBright.copy(alpha = 0.55f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("+", color = AMint, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        }
+                    }
+                }
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            OutlinedButton(onClick = onAdd, enabled = !locked, modifier = Modifier.weight(1f)) { Text("+ Узел", color = AMint) }
-            OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) { Text("Export JSON", color = AMint) }
+
+        // Docked 8-Icon Floating Action Toolbar (matching Canvas)
+        Surface(
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+            color = Color(0xFF131B16),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+        ) {
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ToolbarIcon("⚙", false) { showRunInput = !showRunInput }
+                ToolbarIcon("👁", badges) {
+                    badges = !badges
+                    prefs.edit().putBoolean("show_stage_badges", badges).apply()
+                }
+                ToolbarIcon("🔗", false) {
+                    clipboard.setText(AnnotatedString("agentos://pipeline/${name.lowercase().replace(' ', '-')}"))
+                    Toast.makeText(context, "Ссылка скопирована", Toast.LENGTH_SHORT).show()
+                }
+                ToolbarIcon("📄", false, onClick = onExport)
+                ToolbarIcon("🔒", locked) {
+                    locked = !locked
+                    prefs.edit().putBoolean("pipeline_locked", locked).apply()
+                    Toast.makeText(context, if (locked) "Канвас заблокирован" else "Канвас разблокирован", Toast.LENGTH_SHORT).show()
+                }
+                ToolbarIcon("✎", false) { rename = true }
+                ToolbarIcon("✦", true, onClick = onOpenAi)
+                ToolbarIcon("➤", true) {
+                    if (task.isNotBlank()) onRun(task) else showRunInput = true
+                }
+            }
         }
-        OsCard {
-            Text("Запустить workflow", color = AGreen, fontWeight = FontWeight.Bold)
-            Text("Запуск выполняет задачу через MainActivity и CouncilExecutionEngine. API-узел использует поиск только при разрешении в настройках AI Council.",
-                color = AMuted, style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(task, { task = it.take(100000) }, modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp),
-                label = { Text("Задача для pipeline") }, minLines = 3, colors = osFieldColors())
-            Button(onClick = {
-                if (nodes.none { it.enabled && it.stage == "Agent" } || nodes.none { it.enabled && it.stage == "Output" }) {
-                    Toast.makeText(context, "Нужны включённые узлы Agent и Output", Toast.LENGTH_LONG).show()
-                } else onRun(task)
-            }, enabled = task.isNotBlank(), modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) {
-                Text("▶ Run workflow")
+
+        // Expandable / Quick Run Workflow Card
+        AnimatedVisibility(visible = showRunInput || queued > 0) {
+            OsCard {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Запуск через AI Council ($queued в очереди)", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = onOpenConsole) { Text(">_ Логи", color = AMint, fontSize = 11.sp) }
+                }
+                OutlinedTextField(
+                    value = task,
+                    onValueChange = { task = it.take(100000) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp),
+                    label = { Text("Задача для pipeline") },
+                    minLines = 2,
+                    colors = osFieldColors()
+                )
+                Button(
+                    onClick = {
+                        if (nodes.none { it.enabled && it.stage == "Agent" } || nodes.none { it.enabled && it.stage == "Output" }) {
+                            Toast.makeText(context, "Нужны включённые узлы Agent и Output", Toast.LENGTH_LONG).show()
+                        } else onRun(task)
+                    },
+                    enabled = task.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
+                ) { Text("▶ Запустить через Совет ИИ", fontWeight = FontWeight.SemiBold) }
             }
         }
     }
+
     if (rename) {
         var edited by remember { mutableStateOf(name) }
-        AlertDialog(onDismissRequest = { rename = false }, title = { Text("Pipeline name") },
-            text = { OutlinedTextField(edited, { edited = it }, singleLine = true) },
-            confirmButton = { TextButton(onClick = {
-                name = edited.trim().ifBlank { "AI Council Research Pipeline" }
-                prefs.edit().putString("pipeline_name", name).apply()
-                rename = false
-            }) { Text("Сохранить") } },
-            dismissButton = { TextButton(onClick = { rename = false }) { Text("Отмена") } })
+        AlertDialog(
+            onDismissRequest = { rename = false },
+            title = { Text("Pipeline name") },
+            text = { OutlinedTextField(edited, { edited = it }, singleLine = true, colors = osFieldColors()) },
+            confirmButton = {
+                TextButton(onClick = {
+                    name = edited.trim().ifBlank { "Workflow Agent Research Pipeline" }
+                    prefs.edit().putString("pipeline_name", name).apply()
+                    rename = false
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { rename = false }) { Text("Отмена") } }
+        )
     }
+}
+
+@Composable
+private fun CanvasNodeCard(
+    node: AgentOSWorkspaceStore.PipelineNode,
+    activeStage: String,
+    showBadge: Boolean,
+    locked: Boolean,
+    modifier: Modifier,
+    onPositioned: (androidx.compose.ui.geometry.Rect) -> Unit,
+    onClick: () -> Unit
+) {
+    val stageMatch = activeStage == "All" || node.stage.equals(activeStage, ignoreCase = true)
+    val borderColor = if (stageMatch && node.enabled) AGreenBright.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.12f)
+    val badgeSymbol = when (node.stage) {
+        "Agent" -> "⬢"
+        "Condition" -> "🛡"
+        "Api" -> "API"
+        "Output" -> "◈"
+        else -> "▤"
+    }
+
+    Surface(
+        modifier = modifier
+            .onGloballyPositioned { coords -> onPositioned(coords.boundsInRoot()) }
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = !locked, onClick = onClick),
+        color = ACard.copy(alpha = if (stageMatch) 0.96f else 0.72f),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.size(6.dp).background(if (node.enabled) AGreenBright else AAmber, CircleShape))
+                    Text(node.code, color = AText, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (showBadge) {
+                    Text(node.stage, color = AGreenBright, fontSize = 9.sp, modifier = Modifier.background(AGreen.copy(alpha = 0.18f), RoundedCornerShape(6.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+                }
+            }
+
+            // Visual Header Box
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF091710))
+                    .border(1.dp, AGreenBright.copy(alpha = 0.22f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (badgeSymbol == "API") {
+                    Text(
+                        "API",
+                        color = ACyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .border(1.dp, ACyan.copy(alpha = 0.5f), CircleShape)
+                            .background(ACyan.copy(alpha = 0.14f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                    )
+                } else {
+                    Text(badgeSymbol, color = AGreenBright, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Type:", color = AMuted, fontSize = 10.sp)
+                    Text(node.type, color = AText, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Status:", color = AMuted, fontSize = 10.sp)
+                    Text(node.status, color = AGreenBright, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tag:", color = AMuted, fontSize = 10.sp)
+                    Text(
+                        if (node.enabled) node.tag else "Off",
+                        color = AMint,
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .background(AGreen.copy(alpha = 0.15f), CircleShape)
+                            .border(1.dp, AGreenBright.copy(alpha = 0.3f), CircleShape)
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarIcon(icon: String, active: Boolean, onClick: () -> Unit) {
+    Text(
+        icon,
+        color = if (active) AGreenBright else AMuted,
+        fontSize = 14.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 5.dp, vertical = 4.dp)
+    )
 }
 
 @Composable
@@ -540,18 +1144,24 @@ private fun AgentsScreen(
     onMessage: (AgentOSWorkspaceStore.AgentProfile) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PageHeading("AUTONOMOUS AGENTS", "Профили агентов", "Один AgentLoopEngine с раздельными system prompt, модельным override и temperature.")
+        PageHeading("AUTONOMOUS AGENTS", "Agents", "Один AgentLoopEngine с раздельными system prompt, модельным override и temperature.")
         profiles.forEach { profile ->
             OsCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(profile.name, color = AText, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.size(8.dp).background(if (profile.enabled) AGreenBright else AMuted, CircleShape))
+                            Text(profile.name, color = AText, fontWeight = FontWeight.Bold)
+                        }
                         Text(profile.description, color = AMuted, style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = profile.enabled, onCheckedChange = { onToggle(profile, it) })
                 }
-                Text("Model: ${profile.modelOverride.ifBlank { "default" }} · Temperature: ${profile.temperature}",
-                    color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    "Model: ${profile.modelOverride.ifBlank { "default" }} · Temp: ${profile.temperature}",
+                    color = AMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { onEdit(profile) }, modifier = Modifier.weight(1f)) { Text("Настроить", color = AMint) }
                     OutlinedButton(onClick = { onMessage(profile) }, enabled = profile.enabled, modifier = Modifier.weight(1f)) {
@@ -563,11 +1173,6 @@ private fun AgentsScreen(
                     Text("Профиль по умолчанию", color = AMuted, style = MaterialTheme.typography.labelSmall)
                 }
             }
-        }
-        OsCard {
-            Text("Реальный механизм", color = AGreen, fontWeight = FontWeight.Bold)
-            Text("Function calling, лимит шагов, отмена, журнал действий и подтверждение рискованных/MCP-инструментов работают через AgentLoopEngine.",
-                color = AMuted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -588,13 +1193,24 @@ private fun IntegrationsScreen(
     val ready = (0..3).map { i -> !settings.getString("url$i", "").isNullOrBlank() && !settings.getString("model$i", "").isNullOrBlank() }
     val models = (0..3).map { i -> settings.getString("model$i", "").orEmpty() }
     val roles = listOf("Основной эксперт", "Независимый эксперт", "Аудитор доказательств", "Координатор")
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PageHeading("INTEGRATIONS", "Подключения", "Реальные AI-слоты, настройки MCP и созданные пользователем HTTPS-webhook.")
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("Integrations", color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("${ready.count { it } + hooks.count { it.enabled }} connected · ${ready.count { !it } + hooks.count { !it.enabled }} available", color = AMuted, style = MaterialTheme.typography.labelSmall)
+            }
+            Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) {
+                Text("+ Webhook")
+            }
+        }
+
         OsCard {
+            EnergyBridgeBanner("AI", "OS", connected = ready.any { it })
             Text("${ready.count { it }} из 4 AI-слотов настроено", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             ready.forEachIndexed { i, configured ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).background(if (configured) AGreen else AAmber, CircleShape))
+                    Box(Modifier.size(8.dp).background(if (configured) AGreenBright else AAmber, CircleShape))
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(roles[i], color = AText, fontWeight = FontWeight.SemiBold)
@@ -603,26 +1219,27 @@ private fun IntegrationsScreen(
                     StatusPill(if (configured) "Configured" else "Missing")
                 }
             }
-            Button(onClick = onManageModels, modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) { Text("Настроить AI-провайдеры") }
+            Button(
+                onClick = onManageModels,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
+            ) { Text("Настроить AI-провайдеры") }
         }
+
         OsCard {
+            val mcpSummary = AgentOSWorkspaceStore.getMcpSummary(context)
+            EnergyBridgeBanner("MC", "AG", connected = mcpSummary.startsWith("Последнее подключение:"))
             Text("Autonomous Agent · MCP", color = AText, fontWeight = FontWeight.Bold)
             Text("Модель: ${agentPrefs.getString("model", "").orEmpty().ifBlank { "не настроена" }}", color = AMuted, style = MaterialTheme.typography.bodySmall)
-            Text(AgentOSWorkspaceStore.getMcpSummary(context), color = AMuted, style = MaterialTheme.typography.bodySmall)
-            Text("Показывается последнее успешное подключение, а не фиктивный online статус.", color = AMuted, style = MaterialTheme.typography.labelSmall)
+            Text(mcpSummary, color = AMuted, style = MaterialTheme.typography.bodySmall)
+            Text("Показывается последнее успешное подключение, а не текущее online-состояние.", color = AMuted, style = MaterialTheme.typography.labelSmall)
             OutlinedButton(onClick = onManageAgent, modifier = Modifier.fillMaxWidth()) { Text("Настройки агента и MCP", color = AMint) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("CUSTOM WEBHOOKS", color = AGreen, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                Text("Пользовательские endpoints", color = AText, fontWeight = FontWeight.Bold)
-            }
-            Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))) { Text("+ Добавить") }
-        }
+
         if (hooks.isEmpty()) EmptyState("Webhook не добавлены", "Добавьте HTTPS endpoint. Проверка отправит HEAD, вызов из агента требует подтверждения.")
         hooks.forEach { hook ->
             OsCard {
+                EnergyBridgeBanner(hook.name.take(2).uppercase(), "WH", connected = hook.enabled)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(hook.name, color = AText, fontWeight = FontWeight.Bold)
@@ -630,13 +1247,66 @@ private fun IntegrationsScreen(
                     }
                     Switch(checked = hook.enabled, onCheckedChange = { onToggle(hook, it) })
                 }
-                Text("Последняя проверка: ${hook.lastStatus}" + if (hook.lastLatencyMs >= 0) " · ${hook.lastLatencyMs} ms" else "",
-                    color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    "Последняя проверка: ${hook.lastStatus}" + if (hook.lastLatencyMs >= 0) " · ${hook.lastLatencyMs} ms" else "",
+                    color = AMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { onTest(hook) }, modifier = Modifier.weight(1f)) { Text("Test webhook", color = AMint) }
                     TextButton(onClick = { onDelete(hook) }) { Text("Удалить", color = ARed) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EnergyBridgeBanner(leftLabel: String, rightLabel: String, connected: Boolean) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(82.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF0D1B13), Color(0xFF0B2216), Color(0xFF0A1610))))
+            .border(1.dp, AGreenBright.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val step = 10.dp.toPx()
+            var x = step
+            while (x < size.width) {
+                var y = step
+                while (y < size.height) {
+                    drawCircle(AGreenBright.copy(alpha = 0.22f), radius = 1.dp.toPx(), center = Offset(x, y))
+                    y += step
+                }
+                x += step
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .background(Color(0xFF191D1B), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) { Text(leftLabel, color = AMint, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+
+            Box(
+                Modifier
+                    .width(46.dp)
+                    .height(3.dp)
+                    .background(if (connected) AGreenBright else Color.White.copy(alpha = 0.2f), CircleShape)
+            )
+
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .background(Color(0xFF191D1B), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) { Text(rightLabel, color = AGreenBright, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
         }
     }
 }
@@ -653,111 +1323,146 @@ private fun NewTaskDialog(
     var agent by remember { mutableStateOf(default) }
     var priority by remember { mutableStateOf("Normal") }
     var mode by remember { mutableIntStateOf(3) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Новая задача") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            OutlinedTextField(title, { title = it.take(120) }, modifier = Modifier.fillMaxWidth(), label = { Text("Название") })
-            OutlinedTextField(prompt, { prompt = it.take(100000) }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                label = { Text("Описание") }, minLines = 4)
-            Text("Профиль агента", color = AMuted, style = MaterialTheme.typography.labelSmall)
-            profiles.forEach { profile -> Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = agent == profile.id, onClick = { agent = profile.id })
-                Text(profile.name, color = AText)
-            } }
-            Text("Приоритет", color = AMuted, style = MaterialTheme.typography.labelSmall)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Low", "Normal", "High", "Urgent").forEach { value ->
-                    FilterChip(selected = priority == value, onClick = { priority = value }, label = { Text(value) })
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новая задача") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                OutlinedTextField(title, { title = it.take(120) }, modifier = Modifier.fillMaxWidth(), label = { Text("Название") }, colors = osFieldColors())
+                OutlinedTextField(prompt, { prompt = it.take(100000) }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Описание") }, minLines = 4, colors = osFieldColors())
+                Text("Профиль агента", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                profiles.forEach { profile ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = agent == profile.id, onClick = { agent = profile.id })
+                        Text(profile.name, color = AText)
+                    }
+                }
+                Text("Приоритет", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("Low", "Normal", "High", "Urgent").forEach { value ->
+                        FilterChip(selected = priority == value, onClick = { priority = value }, label = { Text(value) })
+                    }
                 }
             }
-            Text("Режим AI Council", color = AMuted, style = MaterialTheme.typography.labelSmall)
-            listOf("Быстрый" to 0, "Совет" to 1, "Проверка" to 2, "Разбор" to 3, "Авто" to 4).forEach { (label, value) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = mode == value, onClick = { mode = value })
-                    Text(label, color = AText)
-                }
-            }
-        } },
-        confirmButton = { TextButton(enabled = prompt.isNotBlank(), onClick = { onCreate(title, prompt, agent, priority, mode) }) { Text("Добавить в очередь") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
+        },
+        confirmButton = {
+            TextButton(enabled = title.isNotBlank() || prompt.isNotBlank(), onClick = {
+                onCreate(title.ifBlank { prompt.take(60) }, prompt.ifBlank { title }, agent, priority, mode)
+            }) { Text("Создать") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
 }
 
 @Composable
 private fun NodeDialog(
-    node: AgentOSWorkspaceStore.PipelineNode?,
-    nextOrder: Int,
+    existing: AgentOSWorkspaceStore.PipelineNode?,
+    count: Int,
     locked: Boolean,
     onDismiss: () -> Unit,
     onSave: (AgentOSWorkspaceStore.PipelineNode) -> Unit,
     onDelete: (String) -> Unit
 ) {
-    val base = node ?: AgentOSWorkspaceStore.PipelineNode(
-        "node-${UUID.randomUUID().toString().take(8)}", "USR-${(nextOrder + 1).toString().padStart(3, '0')}",
-        "", "Custom action", "Agent", "Waiting", "Active", true, "{}", nextOrder)
-    var name by remember(base.id) { mutableStateOf(base.name) }
-    var code by remember(base.id) { mutableStateOf(base.code) }
-    var type by remember(base.id) { mutableStateOf(base.type) }
-    var stage by remember(base.id) { mutableStateOf(base.stage) }
-    var tag by remember(base.id) { mutableStateOf(base.tag) }
-    var enabled by remember(base.id) { mutableStateOf(base.enabled) }
-    var payload by remember(base.id) { mutableStateOf(base.payload) }
-    var error by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (node == null) "Добавить узел" else "Node Inspector") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            OutlinedTextField(name, { name = it.take(100) }, modifier = Modifier.fillMaxWidth(), label = { Text("Name") })
-            OutlinedTextField(code, { code = it.take(40) }, modifier = Modifier.fillMaxWidth(), label = { Text("Code") })
-            OutlinedTextField(type, { type = it.take(100) }, modifier = Modifier.fillMaxWidth(), label = { Text("Type") })
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Trigger", "Agent", "Api", "Condition", "Output").forEach { value ->
-                    FilterChip(selected = stage == value, onClick = { stage = value }, label = { Text(value) })
+    var code by remember(existing?.id) { mutableStateOf(existing?.code ?: "OUT-NODE-${count + 1}") }
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "Новый узел") }
+    var type by remember(existing?.id) { mutableStateOf(existing?.type ?: "Data Analysis") }
+    var stage by remember(existing?.id) { mutableStateOf(existing?.stage ?: "Agent") }
+    var status by remember(existing?.id) { mutableStateOf(existing?.status ?: "In progress") }
+    var tag by remember(existing?.id) { mutableStateOf(existing?.tag ?: "Active") }
+    var enabled by remember(existing?.id) { mutableStateOf(existing?.enabled ?: true) }
+    var payload by remember(existing?.id) { mutableStateOf(existing?.payload ?: "{\n  \"route\": \"council\"\n}") }
+    val context = LocalContext.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Новый узел pipeline" else "Node Inspector: ${existing.code}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                OutlinedTextField(code, { code = it.take(40) }, label = { Text("Code") }, singleLine = true, colors = osFieldColors())
+                OutlinedTextField(name, { name = it.take(80) }, label = { Text("Name") }, singleLine = true, colors = osFieldColors())
+                OutlinedTextField(type, { type = it.take(60) }, label = { Text("Type") }, singleLine = true, colors = osFieldColors())
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("Trigger", "Agent", "Api", "Condition", "Output").forEach { value ->
+                        FilterChip(selected = stage == value, onClick = { stage = value }, label = { Text(value) })
+                    }
                 }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("In progress", "Completed", "Paused").forEach { value ->
+                        FilterChip(selected = status == value, onClick = { status = value }, label = { Text(value) })
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                    Spacer(Modifier.width(8.dp))
+                    Text("Узел включён", color = AText)
+                }
+                OutlinedTextField(payload, { payload = it.take(4000) }, label = { Text("JSON payload") }, minLines = 3, colors = osFieldColors())
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Enabled", modifier = Modifier.weight(1f), color = AText)
-                Switch(checked = enabled, enabled = !locked, onCheckedChange = { enabled = it })
+        },
+        confirmButton = {
+            TextButton(enabled = !locked, onClick = {
+                try {
+                    JSONObject(payload)
+                    onSave(
+                        AgentOSWorkspaceStore.PipelineNode(
+                            id = existing?.id ?: ("node-" + UUID.randomUUID().toString().take(8)),
+                            code = code.trim(),
+                            name = name.trim(),
+                            type = type.trim(),
+                            stage = stage,
+                            status = status,
+                            tag = tag,
+                            enabled = enabled,
+                            payload = payload,
+                            order = existing?.order ?: count
+                        )
+                    )
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Некорректный JSON payload", Toast.LENGTH_SHORT).show()
+                }
+            }) { Text("Сохранить") }
+        },
+        dismissButton = {
+            Row {
+                if (existing != null && !locked) TextButton(onClick = { onDelete(existing.id) }) { Text("Удалить", color = ARed) }
+                TextButton(onClick = onDismiss) { Text("Закрыть") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(selected = tag == "Active", onClick = { tag = "Active" }, label = { Text("Active") })
-                FilterChip(selected = tag == "Standby", onClick = { tag = "Standby" }, label = { Text("Standby") })
-            }
-            OutlinedTextField(payload, { payload = it.take(12000); error = "" },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp), label = { Text("Payload JSON") }, minLines = 4)
-            if (error.isNotBlank()) Text(error, color = ARed)
-        } },
-        confirmButton = { TextButton(enabled = !locked && name.isNotBlank() && code.isNotBlank(), onClick = {
-            try {
-                JSONObject(payload)
-                onSave(base.copy(name = name.trim(), code = code.trim(), type = type.trim(),
-                    stage = stage, tag = tag, enabled = enabled, payload = payload))
-            } catch (_: Exception) { error = "Payload должен быть JSON-объектом." }
-        }) { Text("Сохранить") } },
-        dismissButton = { Row {
-            if (node != null && !locked) TextButton(onClick = { onDelete(node.id) }) { Text("Удалить", color = ARed) }
-            TextButton(onClick = onDismiss) { Text("Закрыть") }
-        } })
+        }
+    )
 }
 
 @Composable
-private fun AgentDialog(profile: AgentOSWorkspaceStore.AgentProfile, onDismiss: () -> Unit, onSave: (AgentOSWorkspaceStore.AgentProfile) -> Unit) {
+private fun AgentDialog(
+    profile: AgentOSWorkspaceStore.AgentProfile,
+    onDismiss: () -> Unit,
+    onSave: (AgentOSWorkspaceStore.AgentProfile) -> Unit
+) {
     var name by remember(profile.id) { mutableStateOf(profile.name) }
     var description by remember(profile.id) { mutableStateOf(profile.description) }
-    var prompt by remember(profile.id) { mutableStateOf(profile.systemPrompt) }
-    var model by remember(profile.id) { mutableStateOf(profile.modelOverride) }
+    var systemPrompt by remember(profile.id) { mutableStateOf(profile.systemPrompt) }
+    var modelOverride by remember(profile.id) { mutableStateOf(profile.modelOverride) }
     var temperature by remember(profile.id) { mutableFloatStateOf(profile.temperature) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Agent configuration") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            OutlinedTextField(name, { name = it.take(80) }, modifier = Modifier.fillMaxWidth(), label = { Text("Name") })
-            OutlinedTextField(description, { description = it.take(240) }, modifier = Modifier.fillMaxWidth(), label = { Text("Description") })
-            OutlinedTextField(model, { model = it.take(160) }, modifier = Modifier.fillMaxWidth(), label = { Text("Model override") })
-            Text("Temperature: $temperature", color = AMuted)
-            Slider(value = temperature, onValueChange = { temperature = it }, valueRange = 0f..2f)
-            OutlinedTextField(prompt, { prompt = it.take(8000) }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
-                label = { Text("System prompt") }, minLines = 5)
-        } },
-        confirmButton = { TextButton(onClick = {
-            onSave(profile.copy(name = name.trim().ifBlank { profile.name }, description = description,
-                systemPrompt = prompt, modelOverride = model.trim(), temperature = temperature))
-        }) { Text("Сохранить") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Настройка: ${profile.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                OutlinedTextField(name, { name = it.take(60) }, label = { Text("Имя") }, singleLine = true, colors = osFieldColors())
+                OutlinedTextField(description, { description = it.take(200) }, label = { Text("Описание") }, colors = osFieldColors())
+                OutlinedTextField(modelOverride, { modelOverride = it.take(100) }, label = { Text("Model override (опц.)") }, singleLine = true, colors = osFieldColors())
+                OutlinedTextField(systemPrompt, { systemPrompt = it.take(4000) }, label = { Text("System prompt") }, minLines = 3, colors = osFieldColors())
+                Text("Temperature: ${"%.1f".format(temperature)}", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Slider(value = temperature, onValueChange = { temperature = it }, valueRange = 0f..1f)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(profile.copy(name = name, description = description, systemPrompt = systemPrompt, modelOverride = modelOverride, temperature = temperature))
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
 }
 
 @Composable
@@ -767,13 +1472,13 @@ private fun AgentMessageDialog(
     onSend: (String) -> Unit
 ) {
     var prompt by remember(profile.id) { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Message ${profile.name}") },
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Message ${profile.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(profile.description, color = AMuted, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(prompt, { prompt = it.take(100000) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                    label = { Text("Задача для агента") }, minLines = 4)
+                OutlinedTextField(prompt, { prompt = it.take(100000) }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Задача для агента") }, minLines = 4, colors = osFieldColors())
             }
         },
         confirmButton = { TextButton(enabled = prompt.isNotBlank(), onClick = { onSend(prompt.trim()) }) { Text("Запустить агента") } },
@@ -785,15 +1490,19 @@ private fun AgentMessageDialog(
 private fun WebhookDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Новый HTTPS webhook") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(name, { name = it.take(80) }, modifier = Modifier.fillMaxWidth(), label = { Text("Name") })
-            OutlinedTextField(url, { url = it.take(1000) }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("HTTPS URL") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            Text("Проверка отправит HEAD. Передача данных через POST должна требовать подтверждения.", color = AMuted, style = MaterialTheme.typography.bodySmall)
-        } },
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новый HTTPS webhook") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it.take(80) }, modifier = Modifier.fillMaxWidth(), label = { Text("Name") }, colors = osFieldColors())
+                OutlinedTextField(url, { url = it.take(1000) }, modifier = Modifier.fillMaxWidth(), label = { Text("HTTPS URL") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), colors = osFieldColors())
+                Text("Проверка отправит HEAD. Передача данных через POST требует подтверждения.", color = AMuted, style = MaterialTheme.typography.bodySmall)
+            }
+        },
         confirmButton = { TextButton(enabled = name.isNotBlank() && url.startsWith("https://"), onClick = { onSave(name, url) }) { Text("Добавить") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
 }
 
 @Composable
@@ -802,61 +1511,305 @@ private fun ConsoleDialog(
     serverRunning: Boolean,
     serverLabel: String,
     onDismiss: () -> Unit,
+    onClear: () -> Unit,
     onCommand: (String) -> String
 ) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("ALL") }
     var result by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = {
-        Column {
-            Text("AgentOS Console >_", color = AText)
-            Text(serverLabel, color = if (serverRunning) AGreen else AMuted, style = MaterialTheme.typography.labelSmall)
-        }
-    }, text = {
-        Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            logs.takeLast(35).forEach {
-                Text("[${formatTime(it.at)}] [${it.level}] ${it.message}", color = if (it.level == "WARN") AAmber else AMint, style = MaterialTheme.typography.labelSmall)
+    val filtered = logs.filter { filter == "ALL" || it.level.equals(filter, ignoreCase = true) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF070D09)) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                // Header
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF0A120D)).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(">_", color = AGreenBright, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            Text("AgentOS Console", color = AText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Surface(
+                                color = if (serverRunning) AGreen.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (serverRunning) AGreenBright.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f))
+                            ) {
+                                Text(
+                                    serverLabel,
+                                    color = if (serverRunning) AGreenBright else AMuted,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text("edge-runtime · Local ServerSocket / Termux proxy", color = AMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(filtered.joinToString("\n") { "[${formatTime(it.at)}] [${it.level}] ${it.message}" }))
+                            Toast.makeText(context, "Логи скопированы", Toast.LENGTH_SHORT).show()
+                        }) { Text("Copy", color = AMint, fontSize = 12.sp) }
+                        TextButton(onClick = onClear) { Text("Clear", color = AMuted, fontSize = 12.sp) }
+                        HeaderIconBtn("✕", onClick = onDismiss)
+                    }
+                }
+
+                // Filter Chips
+                Row(Modifier.fillMaxWidth().background(Color(0xFF09100B)).padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("ALL", "INFO", "SERVER", "WARN").forEach { lvl ->
+                        FilterChip(selected = filter == lvl, onClick = { filter = lvl }, label = { Text(lvl, fontSize = 11.sp) })
+                    }
+                }
+
+                // Terminal Output
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    filtered.takeLast(60).forEach { entry ->
+                        val lvlColor = when (entry.level.uppercase()) {
+                            "WARN" -> AAmber
+                            "SERVER" -> ACyan
+                            "COMMAND" -> AText
+                            else -> AGreenBright
+                        }
+                        Text(
+                            "[${formatTime(entry.at)}] ${entry.level.padEnd(7)} ${entry.message}",
+                            color = lvlColor,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    if (result.isNotBlank()) {
+                        Divider(color = ABorder, modifier = Modifier.padding(vertical = 4.dp))
+                        Text(result, color = AText, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    }
+                }
+
+                // Quick CLI Chips
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).background(Color(0xFF09100B)).padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("help", "server init", "server start", "server stop", "export server.js", "status").forEach { cmd ->
+                        AssistChip(
+                            onClick = { result = onCommand(cmd) },
+                            label = { Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = AMint) }
+                        )
+                    }
+                }
+
+                // CLI Input
+                Row(
+                    Modifier.fillMaxWidth().background(ABackground).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("$ server init...", fontFamily = FontFamily.Monospace, color = AMuted) },
+                        singleLine = true,
+                        colors = osFieldColors()
+                    )
+                    Button(
+                        onClick = { if (input.isNotBlank()) { result = onCommand(input); input = "" } },
+                        colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
+                    ) { Text("Run", fontFamily = FontFamily.Monospace) }
+                }
             }
-            if (result.isNotBlank()) Text(result, color = AText, style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(input, { input = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Command") }, singleLine = true)
         }
-    }, confirmButton = { TextButton(onClick = { result = onCommand(input); input = "" }) { Text("Выполнить") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } })
+    }
 }
 
 @Composable
-private fun CommandDialog(onDismiss: () -> Unit, onSubmit: (String) -> String) {
+private fun CommandDialog(
+    entries: List<AiChatEntry>,
+    subtitle: String,
+    onNewThread: () -> Unit,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit
+) {
     var input by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("AI Command Center") },
-        text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Команды очереди выполняются локально; обычный запрос передаётся AgentLoopEngine.", color = AMuted, style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(input, { input = it.take(10000) }, modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp),
-                label = { Text("Команда или задача") }, minLines = 4)
-            if (result.isNotBlank()) OsCard { Text(result, color = AText, style = MaterialTheme.typography.bodySmall) }
-            Text("add task: … · run pipeline: … · status · connect mcp", color = AMuted, style = MaterialTheme.typography.labelSmall)
-        } },
-        confirmButton = { TextButton(enabled = input.isNotBlank(), onClick = { result = onSubmit(input); input = "" }) { Text("Отправить") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } })
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = ABackground) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                // Top Header
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("AI Command Center", color = AText, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                        Text(subtitle, color = AMuted, fontSize = 12.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HeaderIconBtn("✎", onClick = onNewThread)
+                        HeaderIconBtn("✕", onClick = onDismiss)
+                    }
+                }
+                Divider(color = ABorder)
+
+                // Quick Prompt Chips
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("run pipeline", "status", "connect mcp", "add task: Audit Q4 metrics").forEach { cmd ->
+                        AssistChip(
+                            onClick = { onSubmit(cmd) },
+                            label = { Text(cmd, fontSize = 11.sp, color = AMint) }
+                        )
+                    }
+                }
+
+                // Chat Thread
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    entries.forEach { msg ->
+                        var expanded by remember(msg.id) { mutableStateOf(false) }
+                        if (msg.isUser) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                Surface(
+                                    color = Color(0xFF1A221D),
+                                    shape = RoundedCornerShape(16.dp, 4.dp, 16.dp, 16.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+                                    modifier = Modifier.widthIn(max = 290.dp)
+                                ) {
+                                    Text(msg.text, color = AText, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                                }
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    Modifier.size(24.dp).background(AGreenBright, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) { Text("✦", color = Color(0xFF052012), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+
+                                Surface(
+                                    color = Color(0xFF101F16),
+                                    shape = RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
+                                    border = BorderStroke(1.dp, AGreenBright.copy(alpha = 0.25f)),
+                                    modifier = Modifier.weight(1f, fill = false).widthIn(max = 310.dp)
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(msg.text, color = AText, fontSize = 13.sp)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Surface(
+                                                color = AGreen.copy(alpha = 0.18f),
+                                                shape = CircleShape,
+                                                border = BorderStroke(1.dp, AGreenBright.copy(alpha = 0.35f))
+                                            ) {
+                                                Text("LOCAL ROUTER", color = AGreenBright, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                            }
+                                            if (msg.reasoning.isNotEmpty()) {
+                                                Text(
+                                                    if (expanded) "Скрыть детали" else "Детали",
+                                                    color = AMuted,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.clickable { expanded = !expanded }
+                                                )
+                                            }
+                                            Spacer(Modifier.weight(1f))
+                                            Text(
+                                                "Copy",
+                                                color = AMuted,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.clickable {
+                                                    clipboard.setText(AnnotatedString(msg.text))
+                                                    Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
+                                        AnimatedVisibility(visible = expanded) {
+                                            Column(
+                                                Modifier.fillMaxWidth().padding(top = 4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Divider(color = ABorder)
+                                                msg.reasoning.forEach { step ->
+                                                    Text(step, color = AMint.copy(alpha = 0.85f), fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Input Bar
+                Row(
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it.take(10000) },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Type a command or ask your agents...", color = AMuted, fontSize = 13.sp) },
+                        singleLine = true,
+                        colors = osFieldColors(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Button(
+                        onClick = { if (input.isNotBlank()) { onSubmit(input); input = "" } },
+                        enabled = input.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012)),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("➤", fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun NoticeDialog(notices: List<AgentOSWorkspaceStore.Notice>, onDismiss: () -> Unit, onReadAll: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Уведомления") },
-        text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (notices.isEmpty()) Text("Пока нет уведомлений", color = AMuted)
-            notices.take(25).forEach { notice ->
-                OsCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(notice.title, modifier = Modifier.weight(1f), color = AText, fontWeight = FontWeight.Bold)
-                        if (notice.unread) Box(Modifier.size(7.dp).background(AGreen, CircleShape))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Уведомления") },
+        text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (notices.isEmpty()) Text("Пока нет уведомлений", color = AMuted)
+                notices.take(25).forEach { notice ->
+                    OsCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(notice.title, modifier = Modifier.weight(1f), color = AText, fontWeight = FontWeight.Bold)
+                            if (notice.unread) Box(Modifier.size(7.dp).background(AGreenBright, CircleShape))
+                        }
+                        Text(notice.message, color = AMuted, style = MaterialTheme.typography.bodySmall)
+                        Text(formatTime(notice.at), color = AMuted, style = MaterialTheme.typography.labelSmall)
                     }
-                    Text(notice.message, color = AMuted, style = MaterialTheme.typography.bodySmall)
-                    Text(formatTime(notice.at), color = AMuted, style = MaterialTheme.typography.labelSmall)
                 }
             }
-        } },
+        },
         confirmButton = { TextButton(onClick = onReadAll) { Text("Прочитать все") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } })
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
 }
 
 @Composable
@@ -867,18 +1820,25 @@ private fun SettingsDialog(
     onDefault: (String) -> Unit,
     onOpenApi: () -> Unit
 ) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Workspace settings") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Профиль агента по умолчанию", color = AMuted)
-            profiles.forEach { profile -> Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = defaultAgent == profile.id, onClick = { onDefault(profile.id) }, enabled = profile.enabled)
-                Text(profile.name, color = AText)
-            } }
-            Divider(color = ABorder)
-            Text("API-ключи остаются в настройках AI Council и Android Keystore.", color = AMuted, style = MaterialTheme.typography.bodySmall)
-        } },
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Workspace settings") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Профиль агента по умолчанию", color = AMuted)
+                profiles.forEach { profile ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = defaultAgent == profile.id, onClick = { onDefault(profile.id) }, enabled = profile.enabled)
+                        Text(profile.name, color = AText)
+                    }
+                }
+                Divider(color = ABorder)
+                Text("API-ключи остаются в настройках AI Council и Android Keystore.", color = AMuted, style = MaterialTheme.typography.bodySmall)
+            }
+        },
         confirmButton = { TextButton(onClick = onOpenApi) { Text("Настройки API") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } })
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
 }
 
 private fun executeAiCommand(raw: String, context: Context, activity: AgentOSWorkspaceActivity, refresh: () -> Unit): String {
@@ -890,8 +1850,7 @@ private fun executeAiCommand(raw: String, context: Context, activity: AgentOSWor
             val prompt = text.substringAfter(':').trim()
             if (prompt.isBlank()) "После двоеточия укажите текст."
             else {
-                val id = AgentOSWorkspaceStore.addTask(context, prompt.take(90), prompt,
-                    AgentOSWorkspaceStore.getDefaultAgent(context), "Normal", 3)
+                val id = AgentOSWorkspaceStore.addTask(context, prompt.take(90), prompt, AgentOSWorkspaceStore.getDefaultAgent(context), "Normal", 3)
                 refresh()
                 "Добавлено в очередь: $id. Запуск не начат."
             }
@@ -899,7 +1858,7 @@ private fun executeAiCommand(raw: String, context: Context, activity: AgentOSWor
         lower.startsWith("run pipeline:") || lower.startsWith("запусти pipeline:") -> {
             val prompt = text.substringAfter(':').trim()
             if (prompt.isBlank()) "Укажите задачу после двоеточия."
-            else { activity.runCouncil(prompt, 3, "", true); "Workflow запущен через AI Council." }
+            else { activity.runCouncil(prompt, 3, "", true); "Задача передана в AI Council (режим «Глубокий анализ»)." }
         }
         lower == "run pipeline" -> {
             val next = AgentOSWorkspaceStore.getTasks(context).firstOrNull { it.status == "Queued" || it.status == "Paused" }
@@ -967,7 +1926,7 @@ export server.js | export pipeline | clear
         lower.startsWith("run pipeline:") -> {
             val prompt = command.substringAfter(':').trim()
             if (prompt.isBlank()) "Использование: run pipeline: <текст>"
-            else { activity.runCouncil(prompt, 3, "", true); "Pipeline запущен через движок AI Council." }
+            else { activity.runCouncil(prompt, 3, "", true); "Задача передана в AI Council (режим «Глубокий анализ»)." }
         }
         lower == "server init" -> {
             AgentOSWorkspaceStore.setServerInitialized(context, true)
@@ -976,25 +1935,34 @@ export server.js | export pipeline | clear
         lower == "server start" -> {
             AgentOSWorkspaceStore.setServerInitialized(context, true)
             val ok = activity.startServer()
-            val message = if (ok) "Сервер запущен · 127.0.0.1:${activity.serverPort()}" else "Ошибка запуска: ${activity.serverError()}"
+            val message = if (ok) "ONLINE :${activity.serverPort()}" else "ERR: ${activity.serverError()}"
             serverState(ok, message)
-            message
+            if (ok) "Сервер запущен · 127.0.0.1:${activity.serverPort()}" else "Ошибка запуска: ${activity.serverError()}"
         }
         lower == "server stop" -> {
             activity.stopServer()
-            serverState(false, "Сервер остановлен")
+            serverState(false, "SERVER: OFF")
             "HTTP сервер остановлен."
         }
         lower == "health" -> {
             if (!activity.serverRunning()) "Сервер не запущен."
-            else try {
-                val connection = URL("http://127.0.0.1:${activity.serverPort()}/health").openConnection() as HttpURLConnection
-                connection.connectTimeout = 2000
-                connection.readTimeout = 2000
-                val code = connection.responseCode
-                connection.disconnect()
-                "GET /health → HTTP $code"
-            } catch (e: Exception) { "Health check: ${e.message}" }
+            else {
+                Thread {
+                    try {
+                        val connection = URL("http://127.0.0.1:${activity.serverPort()}/health").openConnection() as HttpURLConnection
+                        connection.connectTimeout = 2000
+                        connection.readTimeout = 2000
+                        val code = connection.responseCode
+                        connection.disconnect()
+                        AgentOSWorkspaceStore.appendConsole(context, "SERVER", "GET /health -> HTTP $code")
+                        (context as? android.app.Activity)?.runOnUiThread(refresh)
+                    } catch (e: Exception) {
+                        AgentOSWorkspaceStore.appendConsole(context, "WARN", "Health check: ${e.message}")
+                        (context as? android.app.Activity)?.runOnUiThread(refresh)
+                    }
+                }.start()
+                "Проверка GET /health отправлена..."
+            }
         }
         lower == "export server.js" -> {
             export(nodeProxyScript(activity.serverPort()))
@@ -1003,9 +1971,17 @@ export server.js | export pipeline | clear
         lower == "export pipeline" -> {
             val json = JSONObject().put("schemaVersion", 1).put("nodes", JSONArray().apply {
                 AgentOSWorkspaceStore.getNodes(context).forEach { node ->
-                    put(JSONObject().put("id", node.id).put("code", node.code).put("name", node.name)
-                        .put("stage", node.stage).put("type", node.type).put("enabled", node.enabled)
-                        .put("tag", node.tag).put("payload", JSONObject(node.payload)))
+                    put(
+                        JSONObject()
+                            .put("id", node.id)
+                            .put("code", node.code)
+                            .put("name", node.name)
+                            .put("stage", node.stage)
+                            .put("type", node.type)
+                            .put("enabled", node.enabled)
+                            .put("tag", node.tag)
+                            .put("payload", JSONObject(node.payload))
+                    )
                 }
             }).toString(2)
             export(json)
@@ -1061,38 +2037,55 @@ private fun testWebhook(context: Context, hook: AgentOSWorkspaceStore.CustomInte
 @Composable
 private fun PageHeading(eyebrow: String, title: String, subtitle: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(eyebrow, color = AGreen, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Text(eyebrow, color = AGreenBright, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
         Text(title, color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(subtitle, color = AMuted, style = MaterialTheme.typography.bodySmall)
     }
 }
+
 @Composable
 private fun OsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier = modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = ACard),
-        border = BorderStroke(1.dp, ABorder), shape = RoundedCornerShape(18.dp)) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = ACard),
+        border = BorderStroke(1.dp, ABorder),
+        shape = RoundedCornerShape(18.dp)
+    ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
+
 @Composable
 private fun StatusPill(value: String) {
     val color = when (value.lowercase()) {
-        "completed", "configured", "ready", "active" -> AGreen
+        "completed", "configured", "ready", "active" -> AGreenBright
         "running", "high", "urgent" -> AAmber
-        "failed", "warning", "interrupted" -> ARed
+        "failed", "warning", "interrupted", "locked" -> ARed
         else -> AMuted
     }
     Surface(color = color.copy(alpha = 0.12f), shape = RoundedCornerShape(25.dp), border = BorderStroke(1.dp, color.copy(alpha = 0.4f))) {
         Text(value, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = color, style = MaterialTheme.typography.labelSmall)
     }
 }
+
 @Composable
 private fun EmptyState(title: String, description: String) {
-    OsCard { Text(title, color = AText, fontWeight = FontWeight.Bold); Text(description, color = AMuted, style = MaterialTheme.typography.bodySmall) }
+    OsCard {
+        Text(title, color = AText, fontWeight = FontWeight.Bold)
+        Text(description, color = AMuted, style = MaterialTheme.typography.bodySmall)
+    }
 }
+
 @Composable
 private fun osFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = AField, unfocusedContainerColor = AField, focusedBorderColor = AGreen,
-    unfocusedBorderColor = ABorder, focusedTextColor = AText, unfocusedTextColor = AText, cursorColor = AGreen
+    focusedContainerColor = AField,
+    unfocusedContainerColor = AField,
+    focusedBorderColor = AGreenBright,
+    unfocusedBorderColor = ABorder,
+    focusedTextColor = AText,
+    unfocusedTextColor = AText,
+    cursorColor = AGreenBright
 )
+
 private fun formatTime(timestamp: Long): String =
     if (timestamp <= 0L) "—" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))
