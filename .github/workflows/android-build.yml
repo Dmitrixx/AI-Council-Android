@@ -286,12 +286,11 @@ jobs:
         env:
           JAVA_TOOL_OPTIONS: -XX:+UseSerialGC
 
-      - name: Build debug APK and checksum
+      - name: Verify debug APK and checksum
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon --stacktrace :app:assembleDebug
           apk="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
           sha256sum "$apk" | tee "$apk.sha256"
@@ -307,7 +306,7 @@ jobs:
           retention-days: 30
 
       - name: Decode and validate release signing key
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/signing-validation-4.4.0')
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -326,7 +325,7 @@ jobs:
           echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/signing-validation-4.4.0')
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         env:
@@ -349,7 +348,7 @@ jobs:
           sha256sum "$apk" | tee "$apk.sha256"
 
       - name: Upload signed release APK artifact
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/signing-validation-4.4.0')
         uses: actions/upload-artifact@v7
         with:
           name: ai-council-release-apk-${{ github.run_number }}
