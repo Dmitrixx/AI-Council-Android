@@ -21,6 +21,8 @@ on:
       - "CHANGELOG_RU.md"
       - "README_ARCHITECTURE_RU.md"
       - "AGENTOS_USAGE_RU.md"
+      - "AGENTOS_5_ARCHITECTURE_RU.md"
+      - "AGENTOS_5_MIGRATION_PLAN_RU.md"
 permissions:
   contents: write
 
