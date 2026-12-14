@@ -73,6 +73,35 @@ public class AgentOSRuntimeRepositoryTest {
     }
 
     @Test
+    public void terminalResultAndErrorArePersistedAndCannotBeOverwritten() {
+        Context context = ApplicationProvider.getApplicationContext();
+        String dbName = "agentos-runtime-terminal-test.db";
+        context.deleteDatabase(dbName);
+
+        AgentOSRuntimeRepository repository = new AgentOSRuntimeRepository(context, dbName);
+        AgentOSRunEntity run = repository.createRun(
+                "task-terminal", "Terminal state test", "", "general", "", "", "{}", 4, 0L);
+        repository.transitionRun(run.id, RunStateMachine.Status.PLANNING);
+        repository.transitionRun(run.id, RunStateMachine.Status.RUNNING);
+        AgentOSRunEntity failed = repository.finishRun(
+                run.id, RunStateMachine.Status.FAILED, "partial result", "provider unavailable");
+        assertEquals(RunStateMachine.Status.FAILED.name(), failed.status);
+        assertEquals("partial result", failed.result);
+        assertEquals("provider unavailable", failed.error);
+        assertTrue(failed.finishedAt > 0L);
+
+        try {
+            repository.finishRun(run.id, RunStateMachine.Status.COMPLETED, "overwritten", "");
+            fail("A terminal run must not be overwritten");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("Illegal AgentOS run transition"));
+        }
+        assertEquals("partial result", repository.getRun(run.id).result);
+        repository.close();
+        context.deleteDatabase(dbName);
+    }
+
+    @Test
     public void waitingApprovalCannotStartAnotherToolStep() {
         Context context = ApplicationProvider.getApplicationContext();
         String dbName = "agentos-runtime-approval-test.db";
