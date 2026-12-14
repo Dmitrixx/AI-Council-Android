@@ -28,6 +28,10 @@ class WorkspacePreferencesPersistenceTest {
         InstrumentationRegistry.getInstrumentation().targetContext
             .getSharedPreferences("settings", 0)
 
+    private fun openTaskTab() {
+        composeRule.onNodeWithTag("workspace.tab.task").performClick()
+    }
+
     @Test
     fun restoresDraftModeAndEnforcesStrictLocalSearchPrivacy() {
         val prefs = preferences()
@@ -41,6 +45,7 @@ class WorkspacePreferencesPersistenceTest {
 
         val scenario = ActivityScenario.launch(ComposeDashboardActivity::class.java)
         try {
+            openTaskTab()
             composeRule.onNodeWithTag("workspace.taskInput")
                 .assertTextContains("Ранее сохранённая задача")
             composeRule.onNodeWithTag("workspace.mode.4").assertIsSelected()
@@ -61,6 +66,7 @@ class WorkspacePreferencesPersistenceTest {
 
         val scenario = ActivityScenario.launch(ComposeDashboardActivity::class.java)
         try {
+            openTaskTab()
             composeRule.onNodeWithTag("workspace.mode.2").assertIsSelected()
         } finally {
             scenario.close()
@@ -78,6 +84,7 @@ class WorkspacePreferencesPersistenceTest {
 
         val scenario = ActivityScenario.launch(ComposeDashboardActivity::class.java)
         try {
+            openTaskTab()
             composeRule.onNodeWithTag("workspace.taskInput")
                 .performTextInput("Новая задача из Compose")
             composeRule.onNodeWithTag("workspace.mode.3").performClick()
