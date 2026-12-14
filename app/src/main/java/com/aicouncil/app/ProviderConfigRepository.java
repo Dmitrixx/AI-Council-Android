@@ -173,6 +173,7 @@ public final class ProviderConfigRepository {
             }
             String path = parsed.getPath() == null ? "" : parsed.getPath();
             while (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            if ("/".equals(path)) path = "";
             int port = parsed.getPort();
             if (port < 0) port = "https".equals(protocol) ? 443 : 80;
             return protocol + "://" + parsed.getHost().toLowerCase(java.util.Locale.ROOT)
