@@ -74,7 +74,7 @@ public final class RunStateMachine {
     private static Map<Status, Set<Status>> buildTransitions() {
         Map<Status, Set<Status>> map = new EnumMap<>(Status.class);
         map.put(Status.QUEUED, EnumSet.of(
-                Status.PLANNING, Status.CANCELLED));
+                Status.PLANNING, Status.PAUSED, Status.CANCELLED));
         map.put(Status.PLANNING, EnumSet.of(
                 Status.RUNNING, Status.WAITING_APPROVAL, Status.PAUSED,
                 Status.FAILED, Status.CANCELLED, Status.INTERRUPTED,
