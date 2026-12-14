@@ -4,8 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - main
-      - release/signing-validation-4.4.0
+      - '**'
     paths:
       - "AI-Council-Android-*.zip"
       - "settings.gradle"
@@ -305,27 +304,36 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Decode and validate release signing key
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/signing-validation-4.4.0')
+      - name: Prepare release signing key
+        id: release_signing
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || '' }}
         run: |
           set -euo pipefail
-          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64 secret}"
-          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD secret}"
-          : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS secret}"
+          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
+              echo "available=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Signed release skipped for a fork PR because repository signing secrets are not exposed to fork workflows."
+              exit 0
+            fi
+            echo "::error::Release signing secrets are required: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+            exit 1
+          fi
           keystore="$RUNNER_TEMP/ai-council-release.p12"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           test -s "$keystore"
           keytool -list -keystore "$keystore" -storetype PKCS12 \
             -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
           echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
+          echo "available=true" >> "$GITHUB_OUTPUT"
 
       - name: Build signed release APK
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/signing-validation-4.4.0')
+        if: steps.release_signing.outputs.available == 'true'
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         env:
@@ -348,7 +356,7 @@ jobs:
           sha256sum "$apk" | tee "$apk.sha256"
 
       - name: Upload signed release APK artifact
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/signing-validation-4.4.0')
+        if: steps.release_signing.outputs.available == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ai-council-release-apk-${{ github.run_number }}
@@ -366,8 +374,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish signed release APK
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - name: Publish signed release APK for every successful build
+        if: steps.release_signing.outputs.available == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -378,15 +386,34 @@ jobs:
           gradle_file="${{ steps.source.outputs.project_dir }}/app/build.gradle"
           version="$(sed -n "s/.*versionName '\\([^']*\\)'.*/\\1/p" "$gradle_file" | head -1)"
           test -n "$version"
-          asset="$RUNNER_TEMP/AI-Council-${version}.apk"
+          build_number="$GITHUB_RUN_NUMBER"
+          short_sha="${GITHUB_SHA:0:7}"
+          branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          tag="v${version}-build.${build_number}"
+          asset="$RUNNER_TEMP/AI-Council-${version}-build-${build_number}.apk"
           checksum="$asset.sha256"
           cp "$apk_src" "$asset"
           (cd "$RUNNER_TEMP" && sha256sum "$(basename "$asset")" > "$(basename "$checksum")")
           notes="$RUNNER_TEMP/release-notes.md"
-          VERSION="$version" NOTES="$notes" python3 -c 'import os; from pathlib import Path; v=os.environ["VERSION"]; Path(os.environ["NOTES"]).write_text("# AI Council %s\\n\\nSigned release APK. SHA-256 checksum is attached.\\n\\nПодписанный релизный APK. Контрольная сумма SHA-256 приложена отдельно.\\n" % v, encoding="utf-8")'
-          tag="v${version}"
+          {
+            printf '# AI Council %s — build %s\n\n' "$version" "$build_number"
+            printf -- '- Branch: %s\n' "$branch"
+            printf -- '- Commit: %s\n' "$GITHUB_SHA"
+            printf -- '- Android versionCode: %s\n' "$build_number"
+            printf -- '- APK signature: repository release key\n'
+            printf -- '- SHA-256 checksum: attached\n'
+            if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+              printf '\nStable release from main.\n'
+            else
+              printf '\nPreview release from a non-main build.\n'
+            fi
+          } > "$notes"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$asset" "$checksum" --clobber
           else
-            gh release create "$tag" --title "AI Council ${version}" --notes-file "$notes" "$asset" "$checksum"
+            release_args=("$tag" --title "AI Council ${version} (build ${build_number})" --notes-file "$notes" --target "$GITHUB_SHA")
+            if [[ "$GITHUB_EVENT_NAME" != "push" || "$GITHUB_REF" != "refs/heads/main" ]]; then
+              release_args+=(--prerelease)
+            fi
+            gh release create "${release_args[@]}" "$asset" "$checksum"
           fi
