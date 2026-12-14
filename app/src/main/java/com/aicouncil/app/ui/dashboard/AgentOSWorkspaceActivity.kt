@@ -133,6 +133,16 @@ internal object AgentOSTaskQueue {
 
 class AgentOSWorkspaceActivity : ComponentActivity() {
     private var server: AgentOSLocalServer? = null
+    private var workspaceResumeListener: (() -> Unit)? = null
+
+    fun setWorkspaceResumeListener(listener: (() -> Unit)?) {
+        workspaceResumeListener = listener
+    }
+
+    override fun onResume() {
+        super.onResume()
+        workspaceResumeListener?.invoke()
+    }
 
     fun runCouncil(task: String, mode: Int, taskId: String = "", web: Boolean = true) {
         if (task.isBlank()) {
@@ -255,6 +265,10 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     }
 
     fun refresh() { revision++ }
+    DisposableEffect(activity) {
+        activity.setWorkspaceResumeListener { revision++ }
+        onDispose { activity.setWorkspaceResumeListener(null) }
+    }
     fun export(name: String, value: String) { exportData = value; exportLauncher.launch(name) }
 
     val tasks = remember(revision) { AgentOSWorkspaceStore.getTasks(context) }
