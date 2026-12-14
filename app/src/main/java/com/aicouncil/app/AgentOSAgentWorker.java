@@ -374,7 +374,7 @@ public final class AgentOSAgentWorker extends Worker {
 
         @Override
         public String execute(JSONObject arguments, ChatCompletionsClient.Cancellation cancellation) throws Exception {
-            if (delegate.requiresConfirmation()) throw new SecurityException("Tool requires interactive approval");
+            AgentOSBackgroundToolPolicy.requireAllowed(delegate.name(), delegate.requiresConfirmation());
             String key = idempotencyKey(delegate.name(), arguments == null ? "{}" : arguments.toString());
             AgentOSRunStepEntity checkpoint = repository.beginStep(
                     runId, currentStep[0], "READ_ONLY_TOOL", delegate.name(), key,
