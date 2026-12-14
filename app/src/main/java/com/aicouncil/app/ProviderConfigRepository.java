@@ -97,6 +97,13 @@ public final class ProviderConfigRepository {
         return Collections.unmodifiableList(result);
     }
 
+    /** Read a specific legacy provider slot without changing its saved values. */
+    public static ProviderConfig getProvider(Context context, int slotIndex) {
+        if (context == null || slotIndex < 0 || slotIndex >= PROVIDER_SLOT_COUNT) return null;
+        List<ProviderConfig> providers = getProviders(context);
+        return slotIndex < providers.size() ? providers.get(slotIndex) : null;
+    }
+
     /** Slot 0 is the explicit primary slot; otherwise use the first configured slot. */
     public static ProviderConfig getPrimaryProvider(Context context) {
         List<ProviderConfig> providers = getProviders(context);
