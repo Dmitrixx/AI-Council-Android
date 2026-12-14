@@ -205,6 +205,7 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             resolvedModelId,
             12,
             0L,
+            backgroundAgent,
             object : AgentOSRuntimeRepository.RunStartCallback {
                 override fun onReady(runId: String?, error: String?) {
                     runOnUiThread {
@@ -228,6 +229,7 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
 
                         intent.putExtra("agentos_run_id", runId)
                         if (backgroundAgent) {
+                            AgentOSWorkspaceStore.setTaskStatus(applicationContext, taskId, "Queued")
                             if (AgentOSAgentScheduler.enqueue(applicationContext, runId)) {
                                 Toast.makeText(
                                     this@AgentOSWorkspaceActivity,
