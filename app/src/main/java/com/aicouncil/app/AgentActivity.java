@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -41,7 +42,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * при ошибке возвращает исходный текст).
  */
 public class AgentActivity extends Activity {
-    private static final int BG = 0xFF14181C, SURFACE = 0xFF1E2327, TEXT = 0xFFEAF0F2, MUTED = 0xFF9AA7AD, ACCENT = 0xFF4FD1A5;
+    private static final int BG = 0xFF06110B, SURFACE = 0xFF0D1B13, TEXT = 0xFFF0F7F1, MUTED = 0xFF91A99A, ACCENT = 0xFF45E58A;
+    private static final int CARD = 0xFF0D1B13, CARD_RAISED = 0xFF12271A, STROKE = 0xFF244631;
     private static final String PREFS = "agent_prefs";
     private static final String ENC = "enc:";
     /** Сколько реплик (user + assistant) помнит диалог — 6 пар. */
@@ -60,8 +62,9 @@ public class AgentActivity extends Activity {
     private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, maxStepsEt, taskEt;
     private CheckBox rememberCb;
     private TextView statusTv, logTv, answerTv;
-    private Button runBtn, stopBtn, mcpBtn, copyBtn, newChatBtn;
+    private Button runBtn, stopBtn, mcpBtn, copyBtn, newChatBtn, settingsToggleBtn;
     private ScrollView scroll;
+    private LinearLayout configPanel;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -82,87 +85,152 @@ public class AgentActivity extends Activity {
         tavilyEt.setText(loadSecret(prefs, "s_tavily"));
         mcpTokenEt.setText(loadSecret(prefs, "s_mcp"));
         rememberCb.setChecked(prefs.getBoolean("remember", false));
+        boolean showConfig = modelEt.getText().toString().trim().isEmpty();
+        configPanel.setVisibility(showConfig ? View.VISIBLE : View.GONE);
+        settingsToggleBtn.setText(showConfig ? "Настройте модель" : "⚙ Настройки");
         updateStatus();
     }
 
     private void buildUi() {
-        scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
-        final LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
         final int pad = dp(16);
-        root.setPadding(pad, pad, pad, pad);
-        scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        scroll.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+        final LinearLayout frame = new LinearLayout(this);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        frame.setBackgroundColor(BG);
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BG);
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(pad, pad, pad, dp(12));
+        scroll.addView(content, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                root.setPadding(pad, pad + insets.getSystemWindowInsetTop(), pad, pad + insets.getSystemWindowInsetBottom());
+                content.setPadding(pad, pad + insets.getSystemWindowInsetTop(), pad,
+                        dp(12) + insets.getSystemWindowInsetBottom());
                 return insets;
             }
         });
+        frame.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        root.addView(label("AI Council · Агент", 22, TEXT));
-        statusTv = label("", 13, MUTED);
-        root.addView(statusTv);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.VERTICAL);
+        TextView eyebrow = label("AI COUNCIL  ·  AGENTOS", 10, ACCENT);
+        eyebrow.setLetterSpacing(0.12f);
+        brand.addView(eyebrow);
+        TextView title = label("AI Command Center", 24, TEXT);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        brand.addView(title);
+        brand.addView(label("Команды · инструменты · автономный цикл", 12, MUTED));
+        header.addView(brand, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        settingsToggleBtn = button("⚙ Настройки", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean visible = configPanel.getVisibility() == View.VISIBLE;
+                configPanel.setVisibility(visible ? View.GONE : View.VISIBLE);
+                settingsToggleBtn.setText(visible ? "⚙ Настройки" : "Скрыть настройки");
+                if (!visible) scroll.post(new Runnable() {
+                    @Override public void run() { scroll.smoothScrollTo(0, configPanel.getTop()); }
+                });
+            }
+        });
+        header.addView(settingsToggleBtn);
+        content.addView(header);
 
-        root.addView(label("Модель (OpenAI-совместимый API, нужен tool calling)", 13, MUTED));
-        endpointEt = field("https://api.openai.com/v1", false, false);
-        modelEt = field("Имя модели", false, false);
+        statusTv = label("", 12, MUTED);
+        statusTv.setPadding(0, dp(5), 0, dp(12));
+        content.addView(statusTv);
+
+        configPanel = new LinearLayout(this);
+        configPanel.setOrientation(LinearLayout.VERTICAL);
+        configPanel.setPadding(dp(13), dp(12), dp(13), dp(13));
+        configPanel.setBackground(panelBackground(CARD, 0xFF2B7B48, 18));
+        content.addView(withBottom(configPanel, 14));
+        configPanel.addView(label("INTEGRATIONS  ·  ПОДКЛЮЧЕНИЕ МОДЕЛИ", 10, ACCENT));
+        configPanel.addView(label("OpenAI-совместимый API · поддержка tool calling", 12, MUTED));
+
+        endpointEt = field("HTTPS URL, например https://api.openai.com/v1", false, false);
+        modelEt = field("Точное имя модели с поддержкой инструментов", false, false);
         keyEt = field("API-ключ (необязательно для локальных моделей)", true, false);
-        root.addView(endpointEt);
-        root.addView(modelEt);
-        root.addView(keyEt);
+        configPanel.addView(endpointEt);
+        configPanel.addView(modelEt);
+        configPanel.addView(keyEt);
 
-        root.addView(label("Веб-поиск: Wikipedia и DuckDuckGo работают без ключей; ключи улучшают результаты", 13, MUTED));
-        braveEt = field("Brave Search API-ключ (необязательно)", true, false);
-        tavilyEt = field("Tavily API-ключ (необязательно)", true, false);
-        root.addView(braveEt);
-        root.addView(tavilyEt);
+        configPanel.addView(label("WEB SEARCH  ·  НЕОБЯЗАТЕЛЬНЫЕ КЛЮЧИ", 10, ACCENT));
+        braveEt = field("Brave Search API-ключ", true, false);
+        tavilyEt = field("Tavily API-ключ", true, false);
+        configPanel.addView(braveEt);
+        configPanel.addView(tavilyEt);
 
-        root.addView(label("MCP-коннектор (необязательно)", 13, MUTED));
-        mcpUrlEt = field("https://…/mcp", false, false);
+        configPanel.addView(label("MCP CONNECTOR", 10, ACCENT));
+        mcpUrlEt = field("HTTPS URL MCP-сервера", false, false);
         mcpTokenEt = field("Токен доступа MCP", true, false);
+        configPanel.addView(mcpUrlEt);
+        configPanel.addView(mcpTokenEt);
         mcpBtn = button("Подключить MCP", new View.OnClickListener() {
             @Override public void onClick(View v) { connectMcp(); }
         });
-        root.addView(mcpUrlEt);
-        root.addView(mcpTokenEt);
-        root.addView(mcpBtn);
+        configPanel.addView(mcpBtn);
 
-        root.addView(label("Максимум шагов агента (1–20)", 13, MUTED));
+        configPanel.addView(label("ЛИМИТ ШАГОВ АГЕНТА  ·  1–20", 10, ACCENT));
         maxStepsEt = field("8", false, false);
         maxStepsEt.setInputType(InputType.TYPE_CLASS_NUMBER);
-        root.addView(maxStepsEt);
-
+        configPanel.addView(maxStepsEt);
         rememberCb = new CheckBox(this);
         rememberCb.setText("Запомнить ключи на устройстве (шифруются Android Keystore)");
         rememberCb.setTextColor(MUTED);
-        root.addView(rememberCb);
+        rememberCb.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        configPanel.addView(rememberCb);
+        configPanel.addView(button("Сохранить настройки", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                savePreferences();
+                configPanel.setVisibility(View.GONE);
+                settingsToggleBtn.setText("⚙ Настройки");
+                updateStatus();
+                Toast.makeText(AgentActivity.this, "Настройки сохранены", Toast.LENGTH_SHORT).show();
+            }
+        }));
 
-        root.addView(label("Задача (диалог продолжается, пока не нажмёте «Новый диалог»)", 13, MUTED));
-        taskEt = field("Что нужно сделать?", false, true);
-        root.addView(taskEt);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        runBtn = button("Запустить", new View.OnClickListener() {
+        LinearLayout workflowCard = card(CARD, 0xFF244631, 19);
+        content.addView(withBottom(workflowCard, 12));
+        workflowCard.addView(label("WORKFLOW  ·  ВАША КОМАНДА", 10, ACCENT));
+        workflowCard.addView(label("Команда → инструменты → проверка → результат", 13, TEXT));
+        taskEt = field("Введите команду для агента…", false, true);
+        taskEt.setMinLines(3);
+        workflowCard.addView(taskEt);
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        runBtn = button("➤  Отправить команду", new View.OnClickListener() {
             @Override public void onClick(View v) { runAgent(); }
         });
         stopBtn = button("Стоп", new View.OnClickListener() {
             @Override public void onClick(View v) { stopAgent(); }
         });
         stopBtn.setEnabled(false);
-        row.addView(runBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(stopBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(row);
+        actionRow.addView(runBtn, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        actionRow.addView(stopBtn, new LinearLayout.LayoutParams(dp(82), dp(48)));
+        workflowCard.addView(actionRow);
 
-        root.addView(label("Шаги", 13, MUTED));
-        logTv = label("", 12, MUTED);
+        LinearLayout stepsCard = card(CARD, STROKE, 19);
+        content.addView(withBottom(stepsCard, 12));
+        stepsCard.addView(label("AGENT PIPELINE  ·  ШАГИ ВЫПОЛНЕНИЯ", 10, ACCENT));
+        logTv = label("Ожидание команды…", 12, MUTED);
         logTv.setTextIsSelectable(true);
-        root.addView(logTv);
-        root.addView(label("Ответ", 13, MUTED));
-        answerTv = label("", 15, TEXT);
+        logTv.setPadding(dp(10), dp(10), dp(10), dp(10));
+        logTv.setBackground(panelBackground(0xFF09170F, 0xFF1C3927, 12));
+        stepsCard.addView(withTop(logTv, 8));
+
+        LinearLayout answerCard = card(CARD_RAISED, 0xFF2B7B48, 19);
+        content.addView(withBottom(answerCard, 12));
+        answerCard.addView(label("AI RESPONSE  ·  ИТОГ АГЕНТА", 10, ACCENT));
+        answerTv = label("Ответ появится здесь после завершения работы агента.", 15, TEXT);
         answerTv.setTextIsSelectable(true);
-        root.addView(answerTv);
+        answerCard.addView(withTop(answerTv, 7));
 
         LinearLayout resultRow = new LinearLayout(this);
         resultRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -172,11 +240,48 @@ public class AgentActivity extends Activity {
         newChatBtn = button("Новый диалог", new View.OnClickListener() {
             @Override public void onClick(View v) { newDialog(); }
         });
-        resultRow.addView(copyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        resultRow.addView(newChatBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(resultRow);
+        resultRow.addView(copyBtn, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        resultRow.addView(newChatBtn, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        content.addView(resultRow);
 
-        setContentView(scroll);
+        frame.setBackgroundColor(BG);
+        setContentView(frame);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            getWindow().setStatusBarColor(BG);
+            getWindow().setNavigationBarColor(BG);
+        }
+    }
+
+    private LinearLayout card(int fill, int stroke, int radiusDp) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(13), dp(12), dp(13), dp(13));
+        layout.setBackground(panelBackground(fill, stroke, radiusDp));
+        return layout;
+    }
+
+    private LinearLayout.LayoutParams withTop(View view, int marginDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(marginDp);
+        view.setLayoutParams(params);
+        return params;
+    }
+
+    private LinearLayout.LayoutParams withBottom(View view, int marginDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(marginDp);
+        view.setLayoutParams(params);
+        return params;
+    }
+
+    private GradientDrawable panelBackground(int fill, int stroke, int radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(radiusDp));
+        drawable.setStroke(dp(1), stroke);
+        return drawable;
     }
 
     // ---------- запуск агента ----------
@@ -445,8 +550,10 @@ public class AgentActivity extends Activity {
         et.setHint(hint);
         et.setHintTextColor(MUTED);
         et.setTextColor(TEXT);
-        et.setBackgroundColor(SURFACE);
+        et.setBackground(panelBackground(SURFACE, STROKE, 13));
         et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        et.setTextSize(14);
+        et.setMinHeight(dp(multiline ? 88 : 48));
         et.setSingleLine(!multiline);
         int type = InputType.TYPE_CLASS_TEXT;
         if (secret) type |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
@@ -461,8 +568,12 @@ public class AgentActivity extends Activity {
     private Button button(String text, View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(text);
-        b.setTextColor(Color.BLACK);
-        b.setBackgroundColor(ACCENT);
+        b.setTextColor(0xFF052012);
+        b.setAllCaps(false);
+        b.setTextSize(12);
+        b.setTypeface(null, android.graphics.Typeface.BOLD);
+        b.setBackground(panelBackground(ACCENT, 0xFF5CF39B, 22));
+        b.setMinHeight(dp(42));
         b.setOnClickListener(listener);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, dp(4), dp(8), dp(4));
