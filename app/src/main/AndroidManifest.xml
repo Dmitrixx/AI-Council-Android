@@ -18,6 +18,12 @@
         </activity>
 
         <activity
+            android:name=".ui.dashboard.AgentOSWorkspaceActivity"
+            android:exported="false"
+            android:label="AgentOS Workspace"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
