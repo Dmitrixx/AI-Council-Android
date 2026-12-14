@@ -144,8 +144,9 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Do not mark compatibility task state interrupted here: WorkManager agents may
-        // legitimately continue while the AgentOS UI is backgrounded.
+        // Recover only the legacy Council Activity route. WorkManager-owned Agent runs
+        // are allowed to continue while the AgentOS UI is backgrounded.
+        AgentOSWorkspaceStore.recoverInterruptedCouncilRun(this)
         workspaceResumeListener?.invoke()
     }
 
