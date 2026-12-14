@@ -63,6 +63,11 @@ public class AgentActivity extends Activity {
     private AgentOSWorkspaceStore.AgentProfile agentOsProfile;
     private boolean agentOsManagedRun;
     private String agentOsTaskId = "";
+    private boolean applyingSharedCredentials = false;
+    private boolean usingSharedApiKey = false;
+    private boolean usingSharedBraveKey = false;
+    private boolean usingSharedTavilyKey = false;
+    private int sharedProviderSlot = -1;
 
     private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, maxStepsEt, taskEt;
     private CheckBox rememberCb;
@@ -106,6 +111,9 @@ public class AgentActivity extends Activity {
             String incomingTask = launch.getStringExtra("agentos_task_prompt");
             if (incomingTask != null && !incomingTask.trim().isEmpty()) taskEt.setText(incomingTask);
         }
+        applySharedProviderDefaults();
+        applySharedSearchCredentials();
+        attachSharedCredentialWatchers();
         boolean showConfig = modelEt.getText().toString().trim().isEmpty();
         configPanel.setVisibility(showConfig ? View.VISIBLE : View.GONE);
         settingsToggleBtn.setText(showConfig ? "Настройте модель" : "⚙ Настройки");
@@ -581,6 +589,102 @@ public class AgentActivity extends Activity {
 
     // ---------- настройки и секреты ----------
 
+    /**
+     * Reuses an already configured shared provider when the standalone Agent endpoint/model
+     * have not been set. Credentials are decrypted in memory only and are not copied into
+     * agent_prefs; the provider settings remain the single source of truth.
+     */
+    private void applySharedProviderDefaults() {
+        ProviderConfigRepository.ProviderConfig primary =
+                ProviderConfigRepository.getPrimaryProvider(this);
+        if (primary == null) return;
+
+        String endpoint = endpointEt.getText().toString().trim();
+        String model = modelEt.getText().toString().trim();
+        boolean endpointIsDefault = endpoint.isEmpty()
+                || "https://api.openai.com/v1".equalsIgnoreCase(endpoint.replaceAll("/+$", ""));
+        if (model.isEmpty() && endpointIsDefault) {
+            applyingSharedCredentials = true;
+            endpointEt.setText(primary.endpoint());
+            modelEt.setText(primary.model());
+            applyingSharedCredentials = false;
+            endpoint = primary.endpoint();
+            model = primary.model();
+        }
+
+        ProviderConfigRepository.ProviderConfig matching =
+                ProviderConfigRepository.findProviderByEndpoint(this, endpoint);
+        if (keyEt.getText().toString().trim().isEmpty()
+                && matching != null && matching.hasApiKey() && matching.isSecretReadable()) {
+            applyingSharedCredentials = true;
+            keyEt.setText(matching.apiKeyForRequest());
+            applyingSharedCredentials = false;
+            usingSharedApiKey = true;
+            sharedProviderSlot = matching.slotIndex();
+        }
+    }
+
+    private void applySharedSearchCredentials() {
+        ProviderConfigRepository.SearchCredentials credentials =
+                ProviderConfigRepository.getSearchCredentials(this);
+        if (braveEt.getText().toString().trim().isEmpty()
+                && !credentials.braveKeyForRequest().isEmpty()) {
+            applyingSharedCredentials = true;
+            braveEt.setText(credentials.braveKeyForRequest());
+            applyingSharedCredentials = false;
+            usingSharedBraveKey = true;
+        }
+        if (tavilyEt.getText().toString().trim().isEmpty()
+                && !credentials.tavilyKeyForRequest().isEmpty()) {
+            applyingSharedCredentials = true;
+            tavilyEt.setText(credentials.tavilyKeyForRequest());
+            applyingSharedCredentials = false;
+            usingSharedTavilyKey = true;
+        }
+    }
+
+    private void attachSharedCredentialWatchers() {
+        android.text.TextWatcher providerSelectionWatcher = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (applyingSharedCredentials || !usingSharedApiKey) return;
+                applyingSharedCredentials = true;
+                keyEt.setText("");
+                applyingSharedCredentials = false;
+                usingSharedApiKey = false;
+                sharedProviderSlot = -1;
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        };
+        endpointEt.addTextChangedListener(providerSelectionWatcher);
+        modelEt.addTextChangedListener(providerSelectionWatcher);
+
+        keyEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!applyingSharedCredentials) {
+                    usingSharedApiKey = false;
+                    sharedProviderSlot = -1;
+                }
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+        braveEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!applyingSharedCredentials) usingSharedBraveKey = false;
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+        tavilyEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!applyingSharedCredentials) usingSharedTavilyKey = false;
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+    }
+
     private void savePreferences() {
         SharedPreferences.Editor editor = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
         editor.putString("endpoint", endpointEt.getText().toString().trim());
@@ -589,9 +693,15 @@ public class AgentActivity extends Activity {
         editor.putString("max_steps", String.valueOf(parseMaxSteps()));
         boolean remember = rememberCb.isChecked();
         editor.putBoolean("remember", remember);
-        saveSecret(editor, "s_api", remember ? keyEt.getText().toString().trim() : "");
-        saveSecret(editor, "s_brave", remember ? braveEt.getText().toString().trim() : "");
-        saveSecret(editor, "s_tavily", remember ? tavilyEt.getText().toString().trim() : "");
+        if (!usingSharedApiKey) {
+            saveSecret(editor, "s_api", remember ? keyEt.getText().toString().trim() : "");
+        }
+        if (!usingSharedBraveKey) {
+            saveSecret(editor, "s_brave", remember ? braveEt.getText().toString().trim() : "");
+        }
+        if (!usingSharedTavilyKey) {
+            saveSecret(editor, "s_tavily", remember ? tavilyEt.getText().toString().trim() : "");
+        }
         saveSecret(editor, "s_mcp", remember ? mcpTokenEt.getText().toString().trim() : "");
         editor.apply();
     }
