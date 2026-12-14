@@ -23,8 +23,19 @@ class ComposeDashboardSemanticsTest {
         composeRule.onNodeWithText("Командный центр").assertIsDisplayed()
         composeRule.onNodeWithText("WORKFLOW PIPELINE").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.pipeline").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace.tab.dashboard").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.task").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace.tab.council").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace.tab.agent").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.integrations").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace.quickSearch").assertIsDisplayed()
+    }
+
+    @Test
+    fun workflowButtonOpensTheExistingTaskEditor() {
+        composeRule.onNodeWithTag("workspace.pipeline.start").performClick()
+        composeRule.onNodeWithText("Рабочее пространство").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace.taskInput").assertIsDisplayed()
     }
 
     @Test
