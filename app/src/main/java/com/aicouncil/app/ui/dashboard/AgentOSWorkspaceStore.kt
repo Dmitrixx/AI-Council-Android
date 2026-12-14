@@ -373,7 +373,7 @@ object AgentOSWorkspaceStore {
         val p = prefs(context)
         val activeTaskId = p.getString(ACTIVE_TASK_ID, "").orEmpty()
         val activeRoute = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
-        if (activeRoute == "agent" && (taskId.isBlank() || activeTaskId == taskId)) {
+        if (activeRoute == "agent" && activeTaskId == taskId) {
             finishRun(context, task, if (error.isNotBlank()) error else result,
                 error.isNotBlank(), interrupted, "agent")
         }
@@ -390,7 +390,7 @@ object AgentOSWorkspaceStore {
         val p = prefs(context)
         val activeTaskId = p.getString(ACTIVE_TASK_ID, "").orEmpty()
         val activeRoute = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
-        if (activeRoute == "agent" && taskId.isNotBlank() && activeTaskId == taskId) {
+        if (activeRoute == "agent" && activeTaskId == taskId) {
             val runId = p.getString(ACTIVE_RUN_ID, "").orEmpty()
             val now = System.currentTimeMillis()
             saveRuns(context, getRuns(context).map { r ->
