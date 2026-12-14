@@ -747,8 +747,7 @@ private fun WorkspaceScreen(
                         configuredProviders = configuredProviders,
                         providerModels = providerModels,
                         providerReady = providerReady,
-                        onManage = { onSection(2) },
-                        onAgent = onAgent
+                        onManage = { onSection(2) }
                     )
                 }
             }
@@ -1158,8 +1157,7 @@ private fun IntegrationsHub(
     configuredProviders: Int,
     providerModels: List<String>,
     providerReady: List<Boolean>,
-    onManage: () -> Unit,
-    onAgent: () -> Unit
+    onManage: () -> Unit
 ) {
     val palette = LocalWorkspacePalette.current
     Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
@@ -1173,20 +1171,6 @@ private fun IntegrationsHub(
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             ProviderTile(Modifier.weight(1f), "03 · AUDIT", "Аудитор доказательств", providerModels.getOrElse(2) { "" }, providerReady.getOrElse(2) { false }, palette)
             ProviderTile(Modifier.weight(1f), "04 · COORDINATOR", "Координатор", providerModels.getOrElse(3) { "" }, providerReady.getOrElse(3) { false }, palette)
-        }
-        Card(
-            colors = CardDefaults.cardColors(containerColor = palette.card),
-            border = BorderStroke(1.dp, palette.stroke),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("АГЕНТНЫЕ ИНСТРУМЕНТЫ", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                Text("Калькулятор · Web search · Чтение страниц · MCP", color = palette.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("MCP-серверы и ключи поисковых сервисов настраиваются в командном центре агента.", color = palette.muted, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = onAgent, border = BorderStroke(1.dp, palette.statusStroke)) {
-                    Text("Открыть командный центр агента  →", color = palette.accent)
-                }
-            }
         }
         Button(
             onClick = onManage,
