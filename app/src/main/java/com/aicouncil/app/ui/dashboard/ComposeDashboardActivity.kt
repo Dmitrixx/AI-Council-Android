@@ -63,22 +63,22 @@ private data class WorkspacePalette(
 )
 
 private val DarkPalette = WorkspacePalette(
-    background = Color(0xFF090D12),
-    card = Color(0xFF141B23),
-    cardRaised = Color(0xFF19232D),
-    field = Color(0xFF0E151D),
-    accent = Color(0xFF72E8CF),
-    accentInk = Color(0xFF06231F),
-    secondary = Color(0xFFB8A7FF),
-    text = Color(0xFFF2F5F7),
-    muted = Color(0xFF9AA9B8),
-    stroke = Color(0xFF2B3947),
-    statusBackground = Color(0xFF16362F),
-    statusStroke = Color(0xFF2D6656),
-    disabled = Color(0xFF34434D),
-    disabledInk = Color(0xFF93A3AE),
-    roleBlue = Color(0xFF8DB8FF),
-    roleAmber = Color(0xFFFFC27A)
+    background = Color(0xFF06110B),
+    card = Color(0xFF0D1B13),
+    cardRaised = Color(0xFF12271A),
+    field = Color(0xFF09170F),
+    accent = Color(0xFF45E58A),
+    accentInk = Color(0xFF052012),
+    secondary = Color(0xFF9BE9B7),
+    text = Color(0xFFF0F7F1),
+    muted = Color(0xFF91A99A),
+    stroke = Color(0xFF244631),
+    statusBackground = Color(0xFF113820),
+    statusStroke = Color(0xFF2B7B48),
+    disabled = Color(0xFF203A2A),
+    disabledInk = Color(0xFF7D9A83),
+    roleBlue = Color(0xFF78B9F7),
+    roleAmber = Color(0xFFF5C76E)
 )
 
 private val LightPalette = WorkspacePalette(
@@ -125,6 +125,8 @@ class ComposeDashboardActivity : ComponentActivity() {
     private var localOnlyMode by mutableStateOf(false)
     private var useLightTheme by mutableStateOf(false)
     private var configuredProviders by mutableIntStateOf(0)
+    private var providerModels by mutableStateOf(List(4) { "" })
+    private var providerReady by mutableStateOf(List(4) { false })
     private var latestResult by mutableStateOf("")
     private var latestResultTask by mutableStateOf("")
     private var latestResultMode by mutableIntStateOf(1)
@@ -178,6 +180,8 @@ class ComposeDashboardActivity : ComponentActivity() {
                         webSearch = webSearch,
                         localOnlyMode = localOnlyMode,
                         configuredProviders = configuredProviders,
+                        providerModels = providerModels,
+                        providerReady = providerReady,
                         latestResult = latestResult,
                         latestResultTask = latestResultTask,
                         latestResultMode = latestResultMode,
@@ -309,10 +313,14 @@ class ComposeDashboardActivity : ComponentActivity() {
         localOnlyMode = settings.getBoolean("localOnlyMode", false)
         webSearch = !localOnlyMode && settings.getBoolean("webSearchEnabled", false)
 
-        configuredProviders = (0..3).count { index ->
+        providerModels = (0..3).map { index ->
+            settings.getString("model$index", "")?.trim().orEmpty()
+        }
+        providerReady = (0..3).map { index ->
             !settings.getString("url$index", "").isNullOrBlank() &&
                 !settings.getString("model$index", "").isNullOrBlank()
         }
+        configuredProviders = providerReady.count { it }
 
         latestResult = (settings.getString("workspaceLatestResult", "") ?: "").take(60000)
         latestResultTask = (settings.getString("workspaceLatestTask", "") ?: "").take(30000)
@@ -356,6 +364,8 @@ private fun WorkspaceScreen(
     webSearch: Boolean,
     localOnlyMode: Boolean,
     configuredProviders: Int,
+    providerModels: List<String>,
+    providerReady: List<Boolean>,
     latestResult: String,
     latestResultTask: String,
     latestResultMode: Int,
@@ -376,35 +386,49 @@ private fun WorkspaceScreen(
     onAgent: () -> Unit
 ) {
     val palette = LocalWorkspacePalette.current
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(
         containerColor = palette.background,
         bottomBar = {
-            NavigationBar(containerColor = palette.card) {
+            NavigationBar(
+                containerColor = Color(0xFF09150E),
+                contentColor = palette.text
+            ) {
                 NavigationBarItem(
-                    selected = true,
-                    onClick = {},
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
                     icon = { Text("⌂") },
-                    label = { Text("Штаб") },
-                    modifier = Modifier.semantics { contentDescription = "Открыт раздел Штаб" }
+                    label = { Text("Обзор") },
+                    modifier = Modifier.testTag("workspace.tab.dashboard")
                 )
                 NavigationBarItem(
-                    selected = false,
-                    onClick = { onSection(1) },
-                    icon = { Text("◷") },
-                    label = { Text("История") }
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Text("＋") },
+                    label = { Text("Задача") },
+                    modifier = Modifier.testTag("workspace.tab.task")
                 )
                 NavigationBarItem(
-                    selected = false,
-                    onClick = { onSection(2) },
-                    icon = { Text("⚙") },
-                    label = { Text("Подключения") }
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Text("✧") },
+                    label = { Text("Совет") },
+                    modifier = Modifier.testTag("workspace.tab.council")
                 )
                 NavigationBarItem(
                     selected = false,
                     onClick = onAgent,
-                    icon = { Text("↗") },
-                    label = { Text("Агент") }
+                    icon = { Text("◈") },
+                    label = { Text("Агент") },
+                    modifier = Modifier.testTag("workspace.tab.agent")
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    icon = { Text("⌘") },
+                    label = { Text("API") },
+                    modifier = Modifier.testTag("workspace.tab.integrations")
                 )
             }
         }
@@ -419,6 +443,7 @@ private fun WorkspaceScreen(
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (selectedTab == 1) {
             Header(configuredProviders)
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -688,7 +713,437 @@ private fun WorkspaceScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
+            } else {
+                when (selectedTab) {
+                    0 -> DashboardHome(
+                        configuredProviders = configuredProviders,
+                        providerModels = providerModels,
+                        providerReady = providerReady,
+                        latestResult = latestResult,
+                        latestResultTask = latestResultTask,
+                        onTask = { selectedTab = 1 },
+                        onCouncil = { selectedTab = 2 },
+                        onAgent = onAgent,
+                        onIntegrations = { selectedTab = 4 },
+                        onHistory = { onSection(1) },
+                        onOpenLatestResult = onOpenLatestResult
+                    )
+                    2 -> CouncilBoardScreen(
+                        latestResult = latestResult,
+                        latestResultTask = latestResultTask,
+                        latestResultMode = latestResultMode,
+                        latestResultAt = latestResultAt,
+                        latestResultFailed = latestResultFailed,
+                        latestResultInterrupted = latestResultInterrupted,
+                        latestResultTruncated = latestResultTruncated,
+                        latestResultDurations = latestResultDurations,
+                        onStart = { selectedTab = 1 },
+                        onOpenDetails = onOpenLatestResult,
+                        onContinue = onContinueDialogue,
+                        onCopy = { onCopyLatestResult(latestResult) }
+                    )
+                    4 -> IntegrationsHub(
+                        configuredProviders = configuredProviders,
+                        providerModels = providerModels,
+                        providerReady = providerReady,
+                        onManage = { onSection(2) },
+                        onAgent = onAgent
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun DashboardHome(
+    configuredProviders: Int,
+    providerModels: List<String>,
+    providerReady: List<Boolean>,
+    latestResult: String,
+    latestResultTask: String,
+    onTask: () -> Unit,
+    onCouncil: () -> Unit,
+    onAgent: () -> Unit,
+    onIntegrations: () -> Unit,
+    onHistory: () -> Unit,
+    onOpenLatestResult: () -> Unit
+) {
+    val palette = LocalWorkspacePalette.current
+    var quickSearch by rememberSaveable { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(38.dp).background(
+                        Brush.radialGradient(listOf(Color(0xFF45E58A), Color(0xFF103A21))),
+                        CircleShape
+                    ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("✳", color = Color(0xFF052012), fontWeight = FontWeight.Black)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("AI COUNCIL", color = palette.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("MULTI-AGENT COMMAND CENTER", color = palette.muted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Surface(
+                color = palette.statusBackground,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, palette.statusStroke)
+            ) {
+                Text(
+                    "●  СИСТЕМА ГОТОВА",
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                    color = palette.accent,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = quickSearch,
+            onValueChange = { quickSearch = it.take(80) },
+            modifier = Modifier.fillMaxWidth().testTag("workspace.quickSearch"),
+            singleLine = true,
+            placeholder = { Text("Поиск по задачам, агентам и API…", color = palette.muted) },
+            leadingIcon = { Text("⌕", color = palette.muted, style = MaterialTheme.typography.titleLarge) },
+            trailingIcon = {
+                if (quickSearch.isNotEmpty()) {
+                    TextButton(onClick = { quickSearch = "" }) { Text("×", color = palette.accent) }
+                }
+            },
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = palette.field,
+                unfocusedContainerColor = palette.field,
+                focusedBorderColor = palette.accent,
+                unfocusedBorderColor = palette.stroke,
+                focusedTextColor = palette.text,
+                unfocusedTextColor = palette.text,
+                cursorColor = palette.accent
+            )
+        )
+
+        if (quickSearch.isNotBlank()) {
+            val term = quickSearch.trim().lowercase()
+            val shortcuts = listOf(
+                Triple("Создать задачу", "задача", onTask),
+                Triple("Открыть совет", "совет", onCouncil),
+                Triple("Агентный режим", "агент", onAgent),
+                Triple("Интеграции API", "api", onIntegrations),
+                Triple("История", "история", onHistory)
+            ).filter { term in it.first.lowercase() || term in it.second }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                shortcuts.forEach { item ->
+                    OutlinedButton(onClick = item.third) { Text(item.first, color = palette.text) }
+                }
+            }
+            if (shortcuts.isEmpty()) {
+                Text("Совпадений нет. Попробуйте: задача, совет, агент, API или история.", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("Командный центр", color = palette.text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Управляйте моделями, агентами и рабочими процессами из одного места.", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth().testTag("workspace.pipeline"),
+            colors = CardDefaults.cardColors(containerColor = palette.card),
+            border = BorderStroke(1.dp, palette.statusStroke),
+            shape = RoundedCornerShape(22.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color(0xFF164A2B), Color(0xFF0D2618), palette.card),
+                            radius = 700f
+                        )
+                    )
+                    .padding(15.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("WORKFLOW PIPELINE", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text("От задачи к проверенному ответу", color = palette.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text("LIVE", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    PipelineNode(Modifier.weight(1f), "01", "Задача", "Ввод", palette.accent)
+                    Box(Modifier.width(7.dp).height(2.dp).background(palette.accent))
+                    PipelineNode(Modifier.weight(1f), "02", "Эксперты", "3 модели", palette.secondary)
+                    Box(Modifier.width(7.dp).height(2.dp).background(palette.accent))
+                    PipelineNode(Modifier.weight(1f), "03", "Аудит", "Факты", palette.roleBlue)
+                    Box(Modifier.width(7.dp).height(2.dp).background(palette.accent))
+                    PipelineNode(Modifier.weight(1f), "04", "Итог", "Ответ", palette.roleAmber)
+                }
+                Button(
+                    onClick = onTask,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp).testTag("workspace.pipeline.start"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.accentInk)
+                ) {
+                    Text("Запустить workflow  →", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Интеграции", color = palette.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onIntegrations) { Text("Все  →", color = palette.accent) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            ProviderTile(Modifier.weight(1f), "01 · ОСНОВНОЙ", "Основной эксперт", providerModels.getOrElse(0) { "" }, providerReady.getOrElse(0) { false }, palette)
+            ProviderTile(Modifier.weight(1f), "02 · НЕЗАВИСИМЫЙ", "Независимый эксперт", providerModels.getOrElse(1) { "" }, providerReady.getOrElse(1) { false }, palette)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            ProviderTile(Modifier.weight(1f), "03 · АУДИТОР", "Аудитор доказательств", providerModels.getOrElse(2) { "" }, providerReady.getOrElse(2) { false }, palette)
+            ProviderTile(Modifier.weight(1f), "04 · КООРДИНАТОР", "Координатор", providerModels.getOrElse(3) { "" }, providerReady.getOrElse(3) { false }, palette)
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            ActionTile(Modifier.weight(1f), "Агентный режим", "Инструменты, web и MCP", "◈", onAgent, palette)
+            ActionTile(
+                Modifier.weight(1f),
+                "Совет экспертов",
+                if (latestResult.isBlank()) "Команда готова к задаче" else latestResultTask.take(48),
+                "✧",
+                onCouncil,
+                palette
+            )
+        }
+
+        if (latestResult.isNotBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.cardRaised,
+                shape = RoundedCornerShape(17.dp),
+                border = BorderStroke(1.dp, palette.stroke),
+                onClick = onOpenLatestResult
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("ПОСЛЕДНИЙ РЕЗУЛЬТАТ", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text(latestResult.take(220), color = palette.text, style = MaterialTheme.typography.bodySmall)
+                    Text("Открыть отчёт экспертов  →", color = palette.accent, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            OutlinedButton(onClick = onHistory, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, palette.stroke)) {
+                Text("История задач", color = palette.text)
+            }
+            OutlinedButton(onClick = onIntegrations, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, palette.stroke)) {
+                Text("Настройки API", color = palette.text)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PipelineNode(
+    modifier: Modifier,
+    number: String,
+    title: String,
+    subtitle: String,
+    tint: Color
+) {
+    val palette = LocalWorkspacePalette.current
+    Surface(
+        modifier = modifier.heightIn(min = 78.dp),
+        color = Color(0xAA08170E),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.55f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(number, color = tint, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Text(title, color = palette.text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 2)
+            Text(subtitle, color = palette.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ProviderTile(
+    modifier: Modifier,
+    eyebrow: String,
+    role: String,
+    model: String,
+    ready: Boolean,
+    palette: WorkspacePalette
+) {
+    Card(
+        modifier = modifier.heightIn(min = 106.dp),
+        colors = CardDefaults.cardColors(containerColor = palette.card),
+        border = BorderStroke(1.dp, if (ready) palette.statusStroke else palette.stroke),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(eyebrow, color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(role, color = palette.text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            Text(
+                if (ready) model.ifBlank { "Модель настроена" }.take(26) else "Требует настройки",
+                color = if (ready) palette.muted else palette.roleAmber,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(7.dp).background(if (ready) palette.accent else palette.roleAmber, CircleShape))
+                Spacer(Modifier.width(5.dp))
+                Text(if (ready) "Подключён" else "Не настроен", color = if (ready) palette.accent else palette.roleAmber, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionTile(
+    modifier: Modifier,
+    title: String,
+    subtitle: String,
+    symbol: String,
+    onClick: () -> Unit,
+    palette: WorkspacePalette
+) {
+    Surface(
+        modifier = modifier.heightIn(min = 92.dp),
+        color = palette.cardRaised,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, palette.stroke),
+        onClick = onClick
+    ) {
+        Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(symbol, color = palette.accent, style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, color = palette.text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(subtitle, color = palette.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CouncilBoardScreen(
+    latestResult: String,
+    latestResultTask: String,
+    latestResultMode: Int,
+    latestResultAt: Long,
+    latestResultFailed: Boolean,
+    latestResultInterrupted: Boolean,
+    latestResultTruncated: Boolean,
+    latestResultDurations: LongArray,
+    onStart: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onContinue: () -> Unit,
+    onCopy: () -> Unit
+) {
+    val palette = LocalWorkspacePalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text("COUNCIL  ·  EXPERT BOARD", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Text("Совет экспертов", color = palette.text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Три независимых эксперта и отдельный координатор.", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+        if (latestResult.isNotBlank()) {
+            LatestResultCard(
+                task = latestResultTask,
+                result = latestResult,
+                mode = latestResultMode,
+                completedAt = latestResultAt,
+                failed = latestResultFailed,
+                interrupted = latestResultInterrupted,
+                truncated = latestResultTruncated,
+                durations = latestResultDurations,
+                onCopy = onCopy,
+                onOpenDetails = onOpenDetails,
+                onContinueDialogue = onContinue
+            )
+        } else {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = palette.card),
+                border = BorderStroke(1.dp, palette.stroke),
+                shape = RoundedCornerShape(21.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Команда готова к анализу", color = palette.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    RoleCard(Modifier.fillMaxWidth(), "01", "Основной эксперт", "Предлагает решение", palette.accent)
+                    RoleCard(Modifier.fillMaxWidth(), "02", "Независимый эксперт", "Ищет альтернативный подход", palette.secondary)
+                    RoleCard(Modifier.fillMaxWidth(), "03", "Аудитор доказательств", "Проверяет факты и расчёты", palette.roleBlue)
+                    RoleCard(Modifier.fillMaxWidth(), "04", "Координатор", "Сводит ответы и разногласия", palette.roleAmber)
+                    Button(
+                        onClick = onStart,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.accentInk),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Создать первую задачу  →", fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IntegrationsHub(
+    configuredProviders: Int,
+    providerModels: List<String>,
+    providerReady: List<Boolean>,
+    onManage: () -> Unit,
+    onAgent: () -> Unit
+) {
+    val palette = LocalWorkspacePalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text("INTEGRATIONS", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Text("Подключения", color = palette.text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("$configuredProviders из 4 AI-слотов настроено. API-ключи остаются в локальном хранилище приложения.", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            ProviderTile(Modifier.weight(1f), "01 · MAIN", "Основной эксперт", providerModels.getOrElse(0) { "" }, providerReady.getOrElse(0) { false }, palette)
+            ProviderTile(Modifier.weight(1f), "02 · SECOND", "Независимый эксперт", providerModels.getOrElse(1) { "" }, providerReady.getOrElse(1) { false }, palette)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            ProviderTile(Modifier.weight(1f), "03 · AUDIT", "Аудитор доказательств", providerModels.getOrElse(2) { "" }, providerReady.getOrElse(2) { false }, palette)
+            ProviderTile(Modifier.weight(1f), "04 · COORDINATOR", "Координатор", providerModels.getOrElse(3) { "" }, providerReady.getOrElse(3) { false }, palette)
+        }
+        Card(
+            colors = CardDefaults.cardColors(containerColor = palette.card),
+            border = BorderStroke(1.dp, palette.stroke),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("АГЕНТНЫЕ ИНСТРУМЕНТЫ", color = palette.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text("Калькулятор · Web search · Чтение страниц · MCP", color = palette.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("MCP-серверы и ключи поисковых сервисов настраиваются в командном центре агента.", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = onAgent, border = BorderStroke(1.dp, palette.statusStroke)) {
+                    Text("Открыть командный центр агента  →", color = palette.accent)
+                }
+            }
+        }
+        Button(
+            onClick = onManage,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.accentInk),
+            shape = RoundedCornerShape(15.dp)
+        ) { Text("Настроить API-подключения  →", fontWeight = FontWeight.Bold) }
     }
 }
 
