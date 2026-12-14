@@ -847,9 +847,10 @@ public class AgentActivity extends Activity {
                     this, agentOsRunId, "Agent screen destroyed before execution completed");
         }
         pool.shutdownNow();
-        if (agentOsManagedRun) {
-            // Keep the compatibility task queue consistent while Runtime owns the durable Run record.
-            AgentOSWorkspaceStore.recoverInterruptedRun(this);
+        if (agentOsManagedRun && agentExecutionActive) {
+            // Pause only this task; never recover another run through the legacy global pointer.
+            AgentOSWorkspaceStore.pauseAgentRun(
+                    this, agentOsTaskId, "Agent screen destroyed before completion");
         }
         super.onDestroy();
     }
