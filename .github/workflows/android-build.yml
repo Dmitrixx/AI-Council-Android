@@ -24,8 +24,7 @@ permissions:
   contents: write
 
 concurrency:
-  # A branch push and its pull_request event must share one slot, not download
-  # the same dependency graph concurrently and exhaust Maven Central rate limits.
+  # Serialize repeated pushes and manual runs for the same branch.
   group: android-apk-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
@@ -235,7 +234,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
-          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          cache-read-only: false
 
       - name: JVM unit tests (agent mode)
         working-directory: ${{ steps.source.outputs.project_dir }}
