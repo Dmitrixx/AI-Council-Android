@@ -183,7 +183,7 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             putExtra("agentos_auto_run", true)
             putExtra("agentos_managed_run", true)
         }
-        startWithDurableRun(task, taskId, profileId, profile.getModelOverride(), intent, backgroundAgent = true)
+        startWithDurableRun(task, taskId, profileId, profile.modelOverride, intent, backgroundAgent = true)
     }
 
     private fun startWithDurableRun(
