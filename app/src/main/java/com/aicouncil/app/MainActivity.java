@@ -1232,7 +1232,7 @@ public class MainActivity extends Activity {
                             this, runId, "Council screen destroyed before execution completed");
                 }
                 // Keep the compatibility queue consistent; the durable Run has its own state.
-                AgentOSWorkspaceStore.recoverInterruptedRun(this);
+                AgentOSWorkspaceStore.recoverInterruptedCouncilRun(this);
             }
         }
         ocrCancelRequested = true;
