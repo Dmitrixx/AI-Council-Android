@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - release/signing-validation-4.4.0
     paths:
       - "AI-Council-Android-*.zip"
       - "settings.gradle"
