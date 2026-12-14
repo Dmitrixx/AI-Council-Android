@@ -63,6 +63,7 @@ class WorkspaceResultPresentationTest {
 
         val scenario = ActivityScenario.launch(ComposeDashboardActivity::class.java)
         try {
+            composeRule.onNodeWithTag("workspace.tab.council").performClick()
             composeRule.onNodeWithTag("workspace.latestResult").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("Последний результат").assertIsDisplayed()
             composeRule.onNodeWithText("Ответ готов").assertIsDisplayed()
