@@ -193,9 +193,8 @@ public final class AgentOSAgentWorker extends Worker {
 
             String safeResult = SecretRedactor.redact(result.text, apiKey);
             runtime.finishRun(run.id, RunStateMachine.Status.COMPLETED, safeResult, "");
-            if (run.taskId != null && !run.taskId.isEmpty()) {
-                AgentOSWorkspaceStore.updateTaskResult(context, run.taskId, "Completed", safeResult);
-            }
+            AgentOSWorkspaceStore.finishAgentRun(context, run.taskId, run.taskSnapshot,
+                    safeResult, "", false);
             AgentOSWorkspaceStore.appendConsole(context, "INFO",
                     "Background AgentOS run completed: " + run.id);
             AgentOSWorkspaceStore.addNotice(context, "Агент завершил задачу",
@@ -242,9 +241,8 @@ public final class AgentOSAgentWorker extends Worker {
         try {
             runtime.finishRun(run.id, RunStateMachine.Status.FAILED, "", safe);
         } catch (Exception ignored) { }
-        if (run.taskId != null && !run.taskId.isEmpty()) {
-            AgentOSWorkspaceStore.updateTaskResult(context, run.taskId, "Failed", safe);
-        }
+        AgentOSWorkspaceStore.finishAgentRun(context, run.taskId, run.taskSnapshot,
+                "", safe, false);
         AgentOSWorkspaceStore.appendConsole(context, "WARN",
                 "Background AgentOS run failed: " + run.id);
         AgentOSWorkspaceStore.addNotice(context, "Агент завершился с ошибкой", safe);
@@ -265,9 +263,7 @@ public final class AgentOSAgentWorker extends Worker {
                 }
             }
         } catch (Exception ignored) { }
-        if (taskId != null && !taskId.isEmpty()) {
-            AgentOSWorkspaceStore.setTaskStatus(context, taskId, "Paused");
-        }
+        AgentOSWorkspaceStore.pauseAgentRun(context, taskId, reason);
     }
 
     private static RuntimeProvider resolveProvider(Context context, String providerId) {
