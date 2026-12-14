@@ -22,14 +22,14 @@ class ComposeDashboardSemanticsTest {
     fun workspaceStartsWithReferenceStyleDashboard() {
         composeRule.onNodeWithText("AI COUNCIL").assertIsDisplayed()
         composeRule.onNodeWithText("Командный центр").assertIsDisplayed()
-        composeRule.onNodeWithText("WORKFLOW PIPELINE").assertIsDisplayed()
+        composeRule.onNodeWithText("WORKFLOW · AI COUNCIL").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.pipeline").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.dashboard").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.task").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.council").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.agent").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.integrations").assertIsDisplayed()
-        composeRule.onNodeWithTag("workspace.quickSearch").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace.integrations").assertIsDisplayed()
     }
 
     @Test
