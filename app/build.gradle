@@ -40,7 +40,7 @@ android {
         minSdk 23
         targetSdk 36
         versionCode resolvedVersionCode
-        versionName '4.4.2'
+        versionName '5.0.0-alpha.1'
     }
 
     signingConfigs {
