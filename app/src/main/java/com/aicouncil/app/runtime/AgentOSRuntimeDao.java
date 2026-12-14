@@ -19,7 +19,7 @@ public interface AgentOSRuntimeDao {
     @Query("SELECT * FROM agentos_runs WHERE id = :runId LIMIT 1")
     AgentOSRunEntity getRun(String runId);
 
-    @Query("SELECT * FROM agentos_runs WHERE task_id = :taskId ORDER BY createdAt DESC")
+    @Query("SELECT * FROM agentos_runs WHERE task_id = :taskId ORDER BY created_at DESC")
     List<AgentOSRunEntity> getRunsForTask(String taskId);
 
     @Query("SELECT * FROM agentos_runs ORDER BY createdAt DESC LIMIT :limit")
@@ -37,7 +37,7 @@ public interface AgentOSRuntimeDao {
     @Query("SELECT * FROM agentos_run_steps WHERE run_id = :runId AND idempotency_key = :key LIMIT 1")
     AgentOSRunStepEntity getStepByIdempotencyKey(String runId, String key);
 
-    @Query("SELECT * FROM agentos_run_steps WHERE run_id = :runId ORDER BY step_index ASC, createdAt ASC")
+    @Query("SELECT * FROM agentos_run_steps WHERE run_id = :runId ORDER BY step_index ASC, created_at ASC")
     List<AgentOSRunStepEntity> getStepsForRun(String runId);
 
     @Insert
