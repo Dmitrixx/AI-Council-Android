@@ -6,6 +6,8 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.content.Intent;
+import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -58,6 +60,9 @@ public class AgentActivity extends Activity {
     private AgentLoopEngine engine;
     private volatile McpClient activeMcpClient;
     private volatile boolean cancelled;
+    private AgentOSWorkspaceStore.AgentProfile agentOsProfile;
+    private boolean agentOsManagedRun;
+    private String agentOsTaskId = "";
 
     private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, maxStepsEt, taskEt;
     private CheckBox rememberCb;
@@ -85,10 +90,35 @@ public class AgentActivity extends Activity {
         tavilyEt.setText(loadSecret(prefs, "s_tavily"));
         mcpTokenEt.setText(loadSecret(prefs, "s_mcp"));
         rememberCb.setChecked(prefs.getBoolean("remember", false));
+
+        Intent launch = getIntent();
+        if (launch != null) {
+            agentOsManagedRun = launch.getBooleanExtra("agentos_managed_run", false);
+            String incomingId = launch.getStringExtra("agentos_task_id");
+            agentOsTaskId = incomingId == null ? "" : incomingId;
+            String profileId = launch.getStringExtra("agentos_profile_id");
+            if (profileId != null && !profileId.trim().isEmpty()) {
+                agentOsProfile = AgentOSWorkspaceStore.getProfile(this, profileId);
+                if (agentOsProfile != null && !agentOsProfile.getModelOverride().trim().isEmpty()) {
+                    modelEt.setText(agentOsProfile.getModelOverride());
+                }
+            }
+            String incomingTask = launch.getStringExtra("agentos_task_prompt");
+            if (incomingTask != null && !incomingTask.trim().isEmpty()) taskEt.setText(incomingTask);
+        }
         boolean showConfig = modelEt.getText().toString().trim().isEmpty();
         configPanel.setVisibility(showConfig ? View.VISIBLE : View.GONE);
         settingsToggleBtn.setText(showConfig ? "Настройте модель" : "⚙ Настройки");
         updateStatus();
+        if (launch != null && launch.getBooleanExtra("agentos_auto_run", false)
+                && !taskEt.getText().toString().trim().isEmpty()
+                && !modelEt.getText().toString().trim().isEmpty()) {
+            taskEt.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (!isFinishing()) runAgent();
+                }
+            }, 250L);
+        }
     }
 
     private void buildUi() {
@@ -289,7 +319,9 @@ public class AgentActivity extends Activity {
     private void runAgent() {
         final String task = taskEt.getText().toString().trim();
         final String endpoint = endpointEt.getText().toString().trim();
-        final String model = modelEt.getText().toString().trim();
+        final String configuredModel = modelEt.getText().toString().trim();
+        final String model = agentOsProfile != null && !agentOsProfile.getModelOverride().trim().isEmpty()
+                ? agentOsProfile.getModelOverride().trim() : configuredModel;
         final String key = keyEt.getText().toString().trim();
         if (task.isEmpty() || endpoint.isEmpty() || model.isEmpty()) {
             Toast.makeText(this, "Заполните адрес API, модель и задачу", Toast.LENGTH_SHORT).show();
@@ -300,11 +332,18 @@ public class AgentActivity extends Activity {
         // Ключи поиска могли измениться между запусками: перерегистрируем инструмент.
         registry.register(BuiltinTools.webSearch(webSearch,
                 braveEt.getText().toString().trim(), tavilyEt.getText().toString().trim()));
+        for (AgentOSWorkspaceStore.CustomIntegration hook : AgentOSWorkspaceStore.getIntegrations(this)) {
+            if (hook.getEnabled()) registry.register(new UserWebhookTool(hook.getId(), hook.getName(), hook.getUrl()));
+        }
         updateStatus();
 
         final AgentLoopEngine.Config cfg = new AgentLoopEngine.Config();
         cfg.endpoint = endpoint;
         cfg.model = model;
+        if (agentOsProfile != null) {
+            if (!agentOsProfile.getSystemPrompt().trim().isEmpty()) cfg.systemPrompt = agentOsProfile.getSystemPrompt();
+            cfg.temperature = (double) agentOsProfile.getTemperature();
+        }
         cfg.apiKey = key;
         cfg.sendAuthorization = !key.isEmpty();
         cfg.maxSteps = parseMaxSteps();
@@ -319,12 +358,20 @@ public class AgentActivity extends Activity {
                 final AgentLoopEngine.Result finished = engine.run(cfg, task, new ChatCompletionsClient.Cancellation() {
                     @Override public boolean isCancelled() { return cancelled; }
                 }, new AgentLoopEngine.Listener() {
-                    @Override public void onStep(int step, int maxSteps) { log("Шаг " + step + "/" + maxSteps); }
+                    @Override public void onStep(int step, int maxSteps) {
+                        String line = "Шаг " + step + "/" + maxSteps;
+                        log(line);
+                        AgentOSWorkspaceStore.onAgentEvent(AgentActivity.this, "INFO", line);
+                    }
                     @Override public void onToolCall(String toolName, String argumentsJson) {
-                        log("→ " + toolName + " " + truncate(argumentsJson, 200));
+                        String line = "→ " + toolName + " " + truncate(argumentsJson, 200);
+                        log(line);
+                        AgentOSWorkspaceStore.onAgentEvent(AgentActivity.this, "TOOL", line);
                     }
                     @Override public void onToolResult(String toolName, String output, boolean error) {
-                        log((error ? "✗ " : "✓ ") + toolName + ": " + truncate(output.replace('\n', ' '), 300));
+                        String line = (error ? "✗ " : "✓ ") + toolName + ": " + truncate(output.replace('\n', ' '), 300);
+                        log(line);
+                        AgentOSWorkspaceStore.onAgentEvent(AgentActivity.this, error ? "WARN" : "INFO", line);
                     }
                 }, new AgentLoopEngine.ConfirmationHandler() {
                     @Override public boolean confirm(String toolName, String argumentsJson) {
@@ -342,6 +389,11 @@ public class AgentActivity extends Activity {
                             if (!finished.text.isEmpty()) rememberTurn(task, finished.text);
                         }
                         setRunning(false);
+                        if (agentOsManagedRun) {
+                            AgentOSWorkspaceStore.finishAgentRun(
+                                    AgentActivity.this, agentOsTaskId, task,
+                                    finished.text, finished.error, finished.cancelled);
+                        }
                     }
                 });
             }
@@ -457,6 +509,7 @@ public class AgentActivity extends Activity {
                         @Override public boolean isCancelled() { return false; }
                     });
                     for (Tool tool : tools) registry.register(tool);
+                    AgentOSWorkspaceStore.markMcpConfigured(AgentActivity.this, url, tools.size());
                     message = "MCP подключён: инструментов — " + tools.size();
                 } catch (Exception e) {
                     message = "MCP ошибка: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
@@ -471,6 +524,59 @@ public class AgentActivity extends Activity {
                 });
             }
         });
+    }
+
+
+    /** User-configured HTTPS webhook; every POST is gated by the existing confirmation dialog. */
+    private static final class UserWebhookTool implements Tool {
+        private final String id;
+        private final String displayName;
+        private final String endpoint;
+
+        UserWebhookTool(String id, String displayName, String endpoint) {
+            this.id = id == null ? "custom" : id.replaceAll("[^A-Za-z0-9_-]", "_");
+            this.displayName = displayName == null ? "Custom webhook" : displayName;
+            this.endpoint = endpoint == null ? "" : endpoint;
+        }
+        @Override public String name() {
+            String value = "webhook_" + id;
+            return value.length() > 64 ? value.substring(0, 64) : value;
+        }
+        @Override public String description() {
+            return "Send a JSON POST to the user-configured HTTPS webhook '" + displayName
+                    + "'. Use only when explicitly asked. Always request confirmation.";
+        }
+        @Override public org.json.JSONObject inputSchema() {
+            try {
+                org.json.JSONObject properties = new org.json.JSONObject();
+                properties.put("payload", new org.json.JSONObject().put("type", "object")
+                        .put("description", "JSON body to send to the configured endpoint"));
+                return new org.json.JSONObject().put("type", "object").put("properties", properties)
+                        .put("required", new org.json.JSONArray().put("payload")).put("additionalProperties", false);
+            } catch (Exception ignored) { return new org.json.JSONObject(); }
+        }
+        @Override public boolean requiresConfirmation() { return true; }
+        @Override public String execute(org.json.JSONObject arguments,
+                ChatCompletionsClient.Cancellation cancellation) throws Exception {
+            if (cancellation != null && cancellation.isCancelled()) return "Операция отменена.";
+            if (!endpoint.startsWith("https://")) throw new IllegalArgumentException("Webhook must use HTTPS");
+            org.json.JSONObject payload = arguments.optJSONObject("payload");
+            if (payload == null) throw new IllegalArgumentException("payload must be a JSON object");
+            byte[] body = payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (body.length > 65536) throw new IllegalArgumentException("Payload exceeds 64 KiB");
+            java.net.HttpURLConnection connection =
+                    (java.net.HttpURLConnection) new java.net.URL(endpoint).openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(12000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            try {
+                connection.getOutputStream().write(body);
+                return "Webhook HTTP " + connection.getResponseCode();
+            } finally { connection.disconnect(); }
+        }
     }
 
     // ---------- настройки и секреты ----------
