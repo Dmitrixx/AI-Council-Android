@@ -150,7 +150,7 @@ public class AgentActivity extends Activity {
         configPanel.setOrientation(LinearLayout.VERTICAL);
         configPanel.setPadding(dp(13), dp(12), dp(13), dp(13));
         configPanel.setBackground(panelBackground(CARD, 0xFF2B7B48, 18));
-        content.addView(withBottom(configPanel, 14));
+        content.addView(configPanel, withBottom(configPanel, 14));
         configPanel.addView(label("INTEGRATIONS  ·  ПОДКЛЮЧЕНИЕ МОДЕЛИ", 10, ACCENT));
         configPanel.addView(label("OpenAI-совместимый API · поддержка tool calling", 12, MUTED));
 
@@ -197,7 +197,7 @@ public class AgentActivity extends Activity {
         }));
 
         LinearLayout workflowCard = card(CARD, 0xFF244631, 19);
-        content.addView(withBottom(workflowCard, 12));
+        content.addView(workflowCard, withBottom(workflowCard, 12));
         workflowCard.addView(label("WORKFLOW  ·  ВАША КОМАНДА", 10, ACCENT));
         workflowCard.addView(label("Команда → инструменты → проверка → результат", 13, TEXT));
         taskEt = field("Введите команду для агента…", false, true);
@@ -217,20 +217,20 @@ public class AgentActivity extends Activity {
         workflowCard.addView(actionRow);
 
         LinearLayout stepsCard = card(CARD, STROKE, 19);
-        content.addView(withBottom(stepsCard, 12));
+        content.addView(stepsCard, withBottom(stepsCard, 12));
         stepsCard.addView(label("AGENT PIPELINE  ·  ШАГИ ВЫПОЛНЕНИЯ", 10, ACCENT));
         logTv = label("Ожидание команды…", 12, MUTED);
         logTv.setTextIsSelectable(true);
         logTv.setPadding(dp(10), dp(10), dp(10), dp(10));
         logTv.setBackground(panelBackground(0xFF09170F, 0xFF1C3927, 12));
-        stepsCard.addView(withTop(logTv, 8));
+        stepsCard.addView(logTv, withTop(logTv, 8));
 
         LinearLayout answerCard = card(CARD_RAISED, 0xFF2B7B48, 19);
-        content.addView(withBottom(answerCard, 12));
+        content.addView(answerCard, withBottom(answerCard, 12));
         answerCard.addView(label("AI RESPONSE  ·  ИТОГ АГЕНТА", 10, ACCENT));
         answerTv = label("Ответ появится здесь после завершения работы агента.", 15, TEXT);
         answerTv.setTextIsSelectable(true);
-        answerCard.addView(withTop(answerTv, 7));
+        answerCard.addView(answerTv, withTop(answerTv, 7));
 
         LinearLayout resultRow = new LinearLayout(this);
         resultRow.setOrientation(LinearLayout.HORIZONTAL);
