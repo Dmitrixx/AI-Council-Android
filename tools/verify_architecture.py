@@ -76,7 +76,7 @@ check("serial IO executor smoke test exists", (ROOT / "tools/desktop_smoke/src/c
 
 compose_path = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"
 compose = compose_path.read_text(encoding="utf-8") if compose_path.is_file() else ""
-check("Compose launcher opens the task-first workspace", all(marker in compose for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет", "Состав команды")))
+check("legacy Compose dashboard remains available during migration", all(marker in compose for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет", "Состав команды")))
 check("all five analysis modes remain visible", all(marker in compose for marker in ("Быстрый", "Совет", "Проверка", "Разбор", "Авто")))
 check("main CTA hands task, selected mode and auto-run to MainActivity", all(marker in compose for marker in ('putExtra("workspace_task"', 'putExtra("workspace_mode"', 'putExtra("workspace_auto_run", true)')))
 check("web-search setting is handed to the existing request flow", 'putExtra("workspace_web_search", web)' in compose)
