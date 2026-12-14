@@ -34,6 +34,24 @@ public class ProviderSecretFormatTest {
     }
 
     @Test
+    public void decodesLegacyPlaintextInMemoryWithoutEchoingItFromToString() {
+        String token = "legacy-token-value";
+        ProviderSecretCodec.DecodeResult result = ProviderSecretCodec.decode(token);
+        assertTrue(result.isReadable());
+        assertTrue(result.isLegacyPlaintext());
+        assertEquals(token, result.value());
+        assertFalse(result.toString().contains(token));
+    }
+
+    @Test
+    public void encryptedSettingsFormatsAreNotMistakenForPlaintext() {
+        assertFalse(ProviderSecretCodec.decode("enc:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB==")
+                .isLegacyPlaintext());
+        assertFalse(ProviderSecretCodec.decode("enc:AAAAAAAAAAAAAAAAAAAAAA==")
+                .isLegacyPlaintext());
+    }
+
+    @Test
     public void noSecretMaterialIsPresentInFormatDescription() {
         String stored = "legacy-token-value";
         ProviderSecretFormat.Kind kind = ProviderSecretFormat.detect(stored);
