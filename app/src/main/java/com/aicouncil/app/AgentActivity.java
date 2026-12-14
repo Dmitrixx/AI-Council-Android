@@ -8,6 +8,8 @@ import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
+import com.aicouncil.app.runtime.AgentOSRuntimeRepository;
+import com.aicouncil.app.runtime.RunStateMachine;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -63,6 +65,8 @@ public class AgentActivity extends Activity {
     private AgentOSWorkspaceStore.AgentProfile agentOsProfile;
     private boolean agentOsManagedRun;
     private String agentOsTaskId = "";
+    private String agentOsRunId = "";
+    private volatile boolean agentExecutionActive = false;
     private boolean applyingSharedCredentials = false;
     private boolean usingSharedApiKey = false;
     private boolean usingSharedBraveKey = false;
@@ -101,6 +105,8 @@ public class AgentActivity extends Activity {
             agentOsManagedRun = launch.getBooleanExtra("agentos_managed_run", false);
             String incomingId = launch.getStringExtra("agentos_task_id");
             agentOsTaskId = incomingId == null ? "" : incomingId;
+            String incomingRunId = launch.getStringExtra("agentos_run_id");
+            agentOsRunId = incomingRunId == null ? "" : incomingRunId;
             String profileId = launch.getStringExtra("agentos_profile_id");
             if (profileId != null && !profileId.trim().isEmpty()) {
                 agentOsProfile = AgentOSWorkspaceStore.getProfile(this, profileId);
@@ -358,6 +364,7 @@ public class AgentActivity extends Activity {
         cfg.history = new ArrayList<String[]>(history);
 
         cancelled = false;
+        agentExecutionActive = true;
         logTv.setText("");
         answerTv.setText("");
         setRunning(true);
@@ -397,10 +404,21 @@ public class AgentActivity extends Activity {
                             if (!finished.text.isEmpty()) rememberTurn(task, finished.text);
                         }
                         setRunning(false);
+                        agentExecutionActive = false;
                         if (agentOsManagedRun) {
                             AgentOSWorkspaceStore.finishAgentRun(
                                     AgentActivity.this, agentOsTaskId, task,
                                     finished.text, finished.error, finished.cancelled);
+                        }
+                        if (!agentOsRunId.isEmpty()) {
+                            RunStateMachine.Status terminal = finished.cancelled
+                                    ? RunStateMachine.Status.CANCELLED
+                                    : (!finished.error.isEmpty()
+                                        ? RunStateMachine.Status.FAILED
+                                        : RunStateMachine.Status.COMPLETED);
+                            AgentOSRuntimeRepository.finishRunAsync(
+                                    AgentActivity.this, agentOsRunId, terminal,
+                                    finished.text, finished.error);
                         }
                     }
                 });
@@ -824,9 +842,13 @@ public class AgentActivity extends Activity {
         if (fetcher != null) fetcher.cancelAll();
         McpClient client = activeMcpClient;
         if (client != null) client.cancelAll();
+        if (agentOsManagedRun && agentExecutionActive && !agentOsRunId.isEmpty()) {
+            AgentOSRuntimeRepository.interruptRunAsync(
+                    this, agentOsRunId, "Agent screen destroyed before execution completed");
+        }
         pool.shutdownNow();
         if (agentOsManagedRun) {
-            // Keep the AgentOS queue and run history consistent when this screen is closed mid-run.
+            // Keep the compatibility task queue consistent while Runtime owns the durable Run record.
             AgentOSWorkspaceStore.recoverInterruptedRun(this);
         }
         super.onDestroy();
