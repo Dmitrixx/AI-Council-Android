@@ -1,6 +1,7 @@
 package com.aicouncil.app.runtime;
 
 import androidx.annotation.NonNull;
+import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.Index;
 import androidx.room.PrimaryKey;
@@ -12,19 +13,19 @@ import androidx.room.PrimaryKey;
 })
 public final class AgentOSRunStepEntity {
     @PrimaryKey @NonNull public String id = "";
-    @NonNull public String runId = "";
-    public int stepIndex = 0;
+    @NonNull @ColumnInfo(name = "run_id") public String runId = "";
+    @ColumnInfo(name = "step_index") public int stepIndex = 0;
     @NonNull public String kind = "";
-    @NonNull public String executorId = "";
+    @NonNull @ColumnInfo(name = "executor_id") public String executorId = "";
     @NonNull public String status = "QUEUED";
-    @NonNull public String idempotencyKey = "";
-    @NonNull public String inputJson = "{}";
-    @NonNull public String outputJson = "";
+    @NonNull @ColumnInfo(name = "idempotency_key") public String idempotencyKey = "";
+    @NonNull @ColumnInfo(name = "input_json") public String inputJson = "{}";
+    @NonNull @ColumnInfo(name = "output_json") public String outputJson = "";
     @NonNull public String error = "";
-    public long createdAt = 0L;
-    public long updatedAt = 0L;
-    public long startedAt = 0L;
-    public long finishedAt = 0L;
+    @ColumnInfo(name = "created_at") public long createdAt = 0L;
+    @ColumnInfo(name = "updated_at") public long updatedAt = 0L;
+    @ColumnInfo(name = "started_at") public long startedAt = 0L;
+    @ColumnInfo(name = "finished_at") public long finishedAt = 0L;
 
     public AgentOSRunStepEntity() { }
 }
