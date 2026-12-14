@@ -1,6 +1,7 @@
 package com.aicouncil.app.runtime;
 
 import androidx.annotation.NonNull;
+import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.Index;
 import androidx.room.PrimaryKey;
@@ -11,12 +12,12 @@ import androidx.room.PrimaryKey;
         @Index(value = {"created_at"})
 })
 public final class AgentOSRuntimeEventEntity {
-    @PrimaryKey(autoGenerate = true) public long sequenceId = 0L;
-    @NonNull public String runId = "";
-    @NonNull public String stepId = "";
-    @NonNull public String eventType = "";
-    @NonNull public String payloadJson = "{}";
-    public long createdAt = 0L;
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "sequence_id") public long sequenceId = 0L;
+    @NonNull @ColumnInfo(name = "run_id") public String runId = "";
+    @NonNull @ColumnInfo(name = "step_id") public String stepId = "";
+    @NonNull @ColumnInfo(name = "event_type") public String eventType = "";
+    @NonNull @ColumnInfo(name = "payload_json") public String payloadJson = "{}";
+    @ColumnInfo(name = "created_at") public long createdAt = 0L;
 
     public AgentOSRuntimeEventEntity() { }
 }
