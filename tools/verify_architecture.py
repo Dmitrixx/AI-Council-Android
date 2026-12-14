@@ -70,6 +70,19 @@ check("release PKCS12 signing uses the store password for the private key", "key
 check("push and pull-request builds from the same branch share one concurrency slot", "github.head_ref || github.ref_name" in workflow)
 check("Maven Central HTTP 429 errors receive six exponential-backoff attempts", "for attempt in 1 2 3 4 5 6" in workflow and "Maven Central rate limit (HTTP 429)" in workflow and "delay=$((attempt * 20))" in workflow)
 check("Room migration regression test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/LocalDataStoreRoomTest.java").is_file())
+runtime_root = ROOT / "app/src/main/java/com/aicouncil/app/runtime"
+runtime_repository = runtime_root / "AgentOSRuntimeRepository.java"
+runtime_database = runtime_root / "AgentOSRuntimeDatabase.java"
+runtime_dao = runtime_root / "AgentOSRuntimeDao.java"
+check("AgentOS durable runtime uses a separate Room database", runtime_database.is_file() and runtime_dao.is_file() and "agentos_runtime_v1.db" in runtime_database.read_text(encoding="utf-8"))
+check("AgentOS runtime persists runs, steps and append-only events", all((runtime_root / name).is_file() for name in ("AgentOSRunEntity.java", "AgentOSRunStepEntity.java", "AgentOSRuntimeEventEntity.java")) and all(marker in runtime_repository.read_text(encoding="utf-8") for marker in ("transitionRun(", "beginStep(", "completeStep(", "appendEventInternal(")))
+check("AgentOS runtime uses state-machine transitions and idempotency keys", "RunStateMachine.transition(previous, next)" in runtime_repository.read_text(encoding="utf-8") and "getStepByIdempotencyKey" in runtime_repository.read_text(encoding="utf-8") and "Idempotency key was reused with different step input" in runtime_repository.read_text(encoding="utf-8"))
+check("AgentOS runtime redacts persisted prompts, tool inputs and event payloads", all(marker in runtime_repository.read_text(encoding="utf-8") for marker in ("SecretRedactor.redact(", "redactJson(inputJson", "redactJson(payload")))
+check("AgentOS runtime persistence instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSRuntimeRepositoryTest.java").is_file())
+check("Provider catalog reads existing four slots without copying credentials", all((ROOT / ("app/src/main/java/com/aicouncil/app/" + name)).is_file() for name in ("ProviderConfigRepository.java", "ProviderSecretCodec.java", "ProviderSecretFormat.java")) and "getPrimaryProvider(" in (ROOT / "app/src/main/java/com/aicouncil/app/AgentActivity.java").read_text(encoding="utf-8"))
+check("Provider catalog supports both existing encrypted secret encodings", all(marker in (ROOT / "app/src/main/java/com/aicouncil/app/ProviderSecretCodec.java").read_text(encoding="utf-8") for marker in ("SETTINGS_AES_GCM", "COUNCIL_AES_GCM_PACKED", "AICouncilKeyV4")))
+check("Provider secret and endpoint compatibility tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/ProviderSecretFormatTest.java").is_file() and (ROOT / "app/src/test/java/com/aicouncil/app/ProviderConfigRepositoryTest.java").is_file())
+check("RunStateMachine JVM tests cover run state transitions", (ROOT / "app/src/test/java/com/aicouncil/app/runtime/RunStateMachineTest.java").is_file())
 check("Compose semantics test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file())
 check("serial IO executor smoke test exists", (ROOT / "tools/desktop_smoke/src/com/aicouncil/app/AppExecutorsSmokeTest.java").is_file())
 
