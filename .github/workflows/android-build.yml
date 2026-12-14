@@ -41,7 +41,9 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  # A branch push and its pull_request event must share one slot, not download
+  # the same dependency graph concurrently and exhaust Maven Central rate limits.
+  group: android-apk-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -259,15 +261,19 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/aicouncil-gradle-tests.log"
           rc=1
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5 6; do
             set +e
-            gradle --max-workers=2 testDebugUnitTest app:assembleDebug > "$log" 2>&1
+            gradle --no-daemon --max-workers=2 testDebugUnitTest app:assembleDebug > "$log" 2>&1
             rc=$?
             cat "$log"
             set -e
             if [ "$rc" -eq 0 ]; then exit 0; fi
-            if ! grep -Eq '429|Too Many Requests' "$log"; then exit "$rc"; fi
-            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
+            if ! grep -Eq '429|Too Many Requests|HTTP 429' "$log"; then exit "$rc"; fi
+            if [ "$attempt" -lt 6 ]; then
+              delay=$((attempt * 20))
+              echo "::warning::Maven Central rate limit (HTTP 429). Retry $((attempt + 1))/6 in ${delay}s."
+              sleep "$delay"
+            fi
           done
           exit "$rc"
 
@@ -311,11 +317,10 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || '' }}
         run: |
           set -euo pipefail
-          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
+          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" ]]; then
             if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
               echo "available=false" >> "$GITHUB_OUTPUT"
               echo "::notice::Signed release skipped for a fork PR because repository signing secrets are not exposed to fork workflows."
