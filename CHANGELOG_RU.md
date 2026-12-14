@@ -1,20 +1,14 @@
 # 5.0.0-alpha.1 — AgentOS становится единственной оболочкой
 
-- Единственный Android launcher переключён на AgentOS Workspace.
-- При старте открывается Home, а не legacy Pipeline Canvas.
-- Старый ComposeDashboard оставлен внутренним экраном совместимости на время миграции.
-- Добавлены целевая архитектура и поэтапный план AgentOS 5.0.
-- Добавлена независимая state machine для будущего Agent Runtime с тестами допустимых переходов, pause, approval, cancel, retry и terminal states.
-- Legacy engines пока не удалены: полезные функции и данные будут перенесены перед выводом старых экранов из эксплуатации.
-- VersionName 5.0.0-alpha.1 / base versionCode 278.
-
-# 5.0.0-alpha.1 — AgentOS становится единственной оболочкой
-
-- Единственный Android launcher переключён на AgentOS Workspace.
-- При старте открывается Home, а не legacy Pipeline Canvas.
-- Старый ComposeDashboard оставлен внутренним экраном совместимости на время миграции.
-- Добавлены целевая архитектура и поэтапный план AgentOS 5.0.
-- Legacy engines пока не удалены: полезные функции и данные будут перенесены перед выводом старых экранов из эксплуатации.
+- Единственный Android launcher переключён на AgentOS Workspace; приложение стартует на Home.
+- Единая навигация AgentOS: Home, Tasks, Workflows, Agents, Integrations. Старый ComposeDashboard остаётся только внутренним compatibility-экраном на время миграции.
+- Добавлены целевая архитектура AgentOS 5.0 и поэтапный миграционный план.
+- Добавлен ProviderConfigRepository: AgentOS Agent может использовать существующие четыре provider slots из SharedPreferences, включая прежние два формата Android Keystore AES-GCM. Shared API-ключи читаются в память, не копируются обратно в настройки отдельного агента и не выводятся в журнал.
+- Добавлена независимая RunStateMachine с явными состояниями запуска и JVM-тестами допустимых переходов.
+- Добавлена отдельная Room база `agentos_runtime_v1.db` для Run, RunStep и append-only RuntimeEvent. Репозиторий поддерживает транзакционные переходы статусов, checkpoints, idempotency key, защиту от повторного шага и redaction перед записью.
+- Добавлены Android instrumentation tests для AgentOS launcher и runtime persistence. Они добавлены в исходники, но ещё не исполнены эмулятором в текущем CI.
+- Важно: Runtime persistence пока не подключён к существующей очереди AgentOS и WorkManager. Фоновое продолжение после закрытия приложения ещё не считается реализованным.
+- Legacy engines сохранены как внутренние compatibility-компоненты. Удаление разрешено только после переноса их функций и проверки миграции данных.
 - VersionName 5.0.0-alpha.1 / base versionCode 278.
 
 # 4.4.2 — восстановление прерванных запусков AgentOS
