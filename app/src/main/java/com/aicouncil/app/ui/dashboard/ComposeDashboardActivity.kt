@@ -909,7 +909,7 @@ private fun DashboardHome(
         }
 
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("workspace.integrations"),
             colors = CardDefaults.cardColors(containerColor = palette.card),
             border = BorderStroke(1.dp, palette.stroke),
             shape = RoundedCornerShape(18.dp)
