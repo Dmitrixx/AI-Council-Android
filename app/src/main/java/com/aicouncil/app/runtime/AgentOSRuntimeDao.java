@@ -22,7 +22,7 @@ public interface AgentOSRuntimeDao {
     @Query("SELECT * FROM agentos_runs WHERE task_id = :taskId ORDER BY created_at DESC")
     List<AgentOSRunEntity> getRunsForTask(String taskId);
 
-    @Query("SELECT * FROM agentos_runs ORDER BY createdAt DESC LIMIT :limit")
+    @Query("SELECT * FROM agentos_runs ORDER BY created_at DESC LIMIT :limit")
     List<AgentOSRunEntity> getRecentRuns(int limit);
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
