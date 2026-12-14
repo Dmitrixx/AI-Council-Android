@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.aicouncil.app.AgentActivity
@@ -770,7 +771,7 @@ private fun DashboardHome(
     onOpenLatestResult: () -> Unit
 ) {
     val palette = LocalWorkspacePalette.current
-    val roleLabels = listOf("Основной", "Независимый", "Аудитор", "Координатор")
+    val roleLabels = listOf("Основной", "Незав.", "Аудит", "Коорд.")
     val resultState = when {
         latestResultInterrupted -> "Остановлено · частичный ответ сохранён"
         latestResultFailed -> "Завершено с предупреждением"
