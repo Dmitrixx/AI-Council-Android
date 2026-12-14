@@ -700,6 +700,10 @@ public class AgentActivity extends Activity {
         McpClient client = activeMcpClient;
         if (client != null) client.cancelAll();
         pool.shutdownNow();
+        if (agentOsManagedRun) {
+            // Keep the AgentOS queue and run history consistent when this screen is closed mid-run.
+            AgentOSWorkspaceStore.recoverInterruptedRun(this);
+        }
         super.onDestroy();
     }
 }
