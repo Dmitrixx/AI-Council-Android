@@ -463,8 +463,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                     id = UUID.randomUUID().toString(),
                     isUser = false,
                     text = "Новая сессия AI Command Center открыта.",
-                    confidence = 98,
-                    reasoning = listOf("1. Контекст очищен.", "2. Подключены локальные интеграции.")
+                    reasoning = listOf("1. Контекст текущего диалога очищен.", "2. Команды по-прежнему обрабатываются локальным маршрутизатором AgentOS.")
                 )
             )
         },
