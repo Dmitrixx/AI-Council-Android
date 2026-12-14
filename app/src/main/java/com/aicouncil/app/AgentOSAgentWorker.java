@@ -131,16 +131,17 @@ public final class AgentOSAgentWorker extends Worker {
             activeSearch = search;
 
             ToolRegistry registry = new ToolRegistry();
+            final int[] currentStep = new int[]{0};
             registry.register(new DurableReadOnlyTool(
-                    run.id, runtime, BuiltinTools.calculator(), new int[]{0}));
+                    run.id, runtime, BuiltinTools.calculator(), currentStep));
             registry.register(new DurableReadOnlyTool(
                     run.id, runtime,
                     BuiltinTools.webSearch(search,
                             searchCredentials.braveKeyForRequest(),
                             searchCredentials.tavilyKeyForRequest()),
-                    new int[]{0}));
+                    currentStep));
             registry.register(new DurableReadOnlyTool(
-                    run.id, runtime, UrlTools.readUrl(search, fetcher), new int[]{0}));
+                    run.id, runtime, UrlTools.readUrl(search, fetcher), currentStep));
 
             AgentLoopEngine engine = new AgentLoopEngine(new AgentChatClient(), registry);
             activeEngine = engine;
@@ -162,8 +163,6 @@ public final class AgentOSAgentWorker extends Worker {
                     run.taskSnapshot,
                     () -> isStopped() || Thread.currentThread().isInterrupted(),
                     new AgentLoopEngine.Listener() {
-                        private final int[] currentStep = new int[]{0};
-
                         @Override public void onStep(int step, int maxSteps) {
                             currentStep[0] = step;
                             runtime.recordEvent(run.id, "", "AGENT_STEP",
