@@ -47,7 +47,8 @@ for name, node in activities.items():
         if "android.intent.action.MAIN" in actions and "android.intent.category.LAUNCHER" in categories:
             launchers.append(name)
 
-check("Compose dashboard is the single launcher", launchers == [".ui.dashboard.ComposeDashboardActivity"])
+check("AgentOS Workspace is the single launcher", launchers == [".ui.dashboard.AgentOSWorkspaceActivity"] and activities.get(".ui.dashboard.AgentOSWorkspaceActivity", {}).attrib.get(android_ns + "exported") == "true")
+check("legacy Compose dashboard is internal during migration", ".ui.dashboard.ComposeDashboardActivity" in activities and activities[".ui.dashboard.ComposeDashboardActivity"].attrib.get(android_ns + "exported") == "false")
 check("AgentActivity is internal and has no second launcher", ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false" and not activities[".AgentActivity"].findall("intent-filter"))
 check("full council and agent screens remain registered internally", ".MainActivity" in activities and activities[".MainActivity"].attrib.get(android_ns + "exported") == "false" and ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false")
 check("council, search, IO and Room storage methods are defined and wired", all(("ExecutorService " + name + "()") in executors for name in ("background", "council", "search", "io", "storage")) and all(marker in executor_script for marker in ("AppExecutors.council()", "AppExecutors.search()", "AppExecutors.io()")))
