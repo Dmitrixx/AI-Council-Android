@@ -336,9 +336,13 @@ class ComposeDashboardActivity : ComponentActivity() {
             longArrayOf()
         }
 
-        // The Command Center follows the supplied dark-green visual specification.
-        // Other legacy screens keep their own theme preference handling.
-        useLightTheme = false
+        val selectedTheme = UiThemePolicy.normalizeMode(
+            settings.getString("appTheme", UiThemePolicy.DARK)
+        )
+        val systemNight =
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        useLightTheme = UiThemePolicy.useLightTheme(selectedTheme, systemNight)
     }
 
     private fun updateSystemBars() {
