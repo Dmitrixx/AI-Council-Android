@@ -317,6 +317,7 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || '' }}
         run: |
           set -euo pipefail
@@ -336,6 +337,12 @@ jobs:
             -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
           echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
           echo "available=true" >> "$GITHUB_OUTPUT"
+          if [[ -n "${RELEASE_TOKEN:-}" ]]; then
+            echo "publish_available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish_available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::RELEASE_TOKEN secret is missing. Signed APK will be retained as a workflow artifact; GitHub Release publication is skipped."
+          fi
 
       - name: Build signed release APK
         if: steps.release_signing.outputs.available == 'true'
@@ -378,9 +385,9 @@ jobs:
           retention-days: 14
 
       - name: Publish signed release APK for every successful build
-        if: steps.release_signing.outputs.available == 'true'
+        if: steps.release_signing.outputs.available == 'true' && steps.release_signing.outputs.publish_available == 'true' && github.event_name != 'pull_request'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
