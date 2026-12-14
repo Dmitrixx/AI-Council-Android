@@ -57,7 +57,7 @@ check("MainActivity validator has no network fallback", "urllib" not in restore 
 check("pull-request CI does not boot an Android emulator", all(marker not in workflow for marker in ("android-emulator-runner", "emulator-boot-timeout", "android-ui-diagnostics-")))
 check("workflow assembles the installable debug APK during JVM verification", "testDebugUnitTest app:assembleDebug" in workflow and "app/build/outputs/apk/debug/app-debug.apk" in workflow)
 check("workflow publishes the debug APK and SHA-256 checksum as an artifact", "ai-council-debug-apk-" in workflow and "app-debug.apk.sha256" in workflow and "actions/upload-artifact@" in workflow)
-check("push builds are enabled for every repository branch", "branches:\\n      - '**'" in workflow)
+check("push builds are enabled for every repository branch", "branches:\n      - '**'" in workflow)
 check("all non-fork builds prepare the persistent release signing key", "id: release_signing" in workflow and "ANDROID_KEYSTORE_BASE64" in workflow and "steps.release_signing.outputs.available == 'true'" in workflow)
 check("every signed build is packaged and published as a GitHub Release", "assembleRelease" in workflow and "Publish signed release APK for every successful build" in workflow and "gh release create" in workflow)
 check("each build receives a unique GitHub Release tag", 'tag="v${version}-build.${build_number}"' in workflow)
