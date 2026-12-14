@@ -286,6 +286,59 @@ jobs:
           test -s "$apk"
           sha256sum "$apk" | tee "$apk.sha256"
 
+      - name: Decode and validate release signing key
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64 secret}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD secret}"
+          : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS secret}"
+          keystore="$RUNNER_TEMP/ai-council-release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          test -s "$keystore"
+          keytool -list -keystore "$keystore" -storetype PKCS12 \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        if: github.event_name != 'pull_request'
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/ai-council-release.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -s "$ANDROID_KEYSTORE_PATH"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD secret}"
+          : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS secret}"
+          : "${ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD secret}"
+          if [[ -f ./gradlew ]]; then chmod +x ./gradlew; ./gradlew --no-daemon --stacktrace assembleRelease
+          else gradle --no-daemon --stacktrace assembleRelease; fi
+          apk="app/build/outputs/apk/release/app-release.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          sha256sum "$apk" | tee "$apk.sha256"
+
+      - name: Upload signed release APK artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ai-council-release-apk-${{ github.run_number }}
+          path: |
+            ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/release/app-release.apk
+            ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/release/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
@@ -304,30 +357,31 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish debug APK release
+      - name: Publish signed release APK
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          apk_src="${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
+          apk_src="${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/release/app-release.apk"
           test -s "$apk_src"
-          gradle="${{ steps.source.outputs.project_dir }}/app/build.gradle"
-          version="$(sed -n "s/.*versionName '\\([^']*\\)'.*/\\1/p" "$gradle" | head -1)"
+          gradle_file="${{ steps.source.outputs.project_dir }}/app/build.gradle"
+          version="$(sed -n "s/.*versionName '\\([^']*\\)'.*/\\1/p" "$gradle_file" | head -1)"
           test -n "$version"
-          asset="$RUNNER_TEMP/AI-Council-${version}-debug.apk"
+          asset="$RUNNER_TEMP/AI-Council-${version}.apk"
           checksum="$asset.sha256"
           cp "$apk_src" "$asset"
           (cd "$RUNNER_TEMP" && sha256sum "$(basename "$asset")" > "$(basename "$checksum")")
           notes="$RUNNER_TEMP/release-notes.md"
-          VERSION="$version" NOTES="$notes" python3 -c 'import os; from pathlib import Path; v=os.environ["VERSION"]; Path(os.environ["NOTES"]).write_text("# AI Council %s\n\nDebug APK from main. Local reasoning-risk signals are hypotheses that need context, not automatic verdicts.\n\nОтладочная сборка. Локальные сигналы рассуждений — гипотезы, а не вердикт. Четыре слота совета, пакетный импорт и локальный OCR сохранены.\n" % v, encoding="utf-8")'
+          VERSION="$version" NOTES="$notes" python3 -c 'import os; from pathlib import Path; v=os.environ["VERSION"]; Path(os.environ["NOTES"]).write_text("# AI Council %s\\n\\nSigned release APK. SHA-256 checksum is attached.\\n\\nПодписанный релизный APK. Контрольная сумма SHA-256 приложена отдельно.\\n" % v, encoding="utf-8")'
           tag="v${version}"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$asset" "$checksum" --clobber
           else
             gh release create "$tag" --title "AI Council ${version}" --notes-file "$notes" "$asset" "$checksum"
           fi
+
 
   ui-tests:
     name: Android UI smoke
