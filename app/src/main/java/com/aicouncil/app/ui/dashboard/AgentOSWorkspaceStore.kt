@@ -369,6 +369,25 @@ object AgentOSWorkspaceStore {
             }
         }
     }
+
+    /**
+     * Recovers a run whose execution Activity was destroyed or whose process was restarted.
+     * AgentOS is resumed only after the execution screen has left the foreground, so an
+     * active persisted run at this point can no longer be assumed to be running.
+     */
+    @JvmStatic fun recoverInterruptedRun(context: Context): Boolean {
+        val p = prefs(context)
+        val route = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
+        if (route != "council" && route != "agent") return false
+
+        val runId = p.getString(ACTIVE_RUN_ID, "").orEmpty()
+        val task = getRuns(context).firstOrNull { it.id == runId }?.task
+            ?: "AgentOS task"
+        val message = "Выполнение прервано: экран выполнения был закрыт или приложение восстановлено после остановки."
+        finishRun(context, task, message, failed = false, interrupted = true, route = route)
+        return true
+    }
+
     private fun finishRun(context: Context, task: String, result: String, failed: Boolean, interrupted: Boolean, route: String) {
         val p = prefs(context)
         if (p.getString(ACTIVE_RUN_ROUTE, "") != route) return
