@@ -243,6 +243,10 @@ class ComposeDashboardActivity : ComponentActivity() {
                         onAgent = {
                             persistWorkspaceState()
                             startActivity(Intent(this, AgentActivity::class.java))
+                        },
+                        onAgentOS = {
+                            persistWorkspaceState()
+                            startActivity(Intent(this, AgentOSWorkspaceActivity::class.java))
                         }
                     )
                 }
@@ -384,7 +388,8 @@ private fun WorkspaceScreen(
     onContinueDialogue: () -> Unit,
     onImport: () -> Unit,
     onSection: (Int) -> Unit,
-    onAgent: () -> Unit
+    onAgent: () -> Unit,
+    onAgentOS: () -> Unit
 ) {
     val palette = LocalWorkspacePalette.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -727,7 +732,8 @@ private fun WorkspaceScreen(
                         latestResultInterrupted = latestResultInterrupted,
                         onTask = { selectedTab = 1 },
                         onIntegrations = { selectedTab = 4 },
-                        onOpenLatestResult = onOpenLatestResult
+                        onOpenLatestResult = onOpenLatestResult,
+                        onAgentOS = onAgentOS
                     )
                     2 -> CouncilBoardScreen(
                         latestResult = latestResult,
@@ -767,7 +773,8 @@ private fun DashboardHome(
     latestResultInterrupted: Boolean,
     onTask: () -> Unit,
     onIntegrations: () -> Unit,
-    onOpenLatestResult: () -> Unit
+    onOpenLatestResult: () -> Unit,
+    onAgentOS: () -> Unit
 ) {
     val palette = LocalWorkspacePalette.current
     val roleLabels = listOf("Основной", "Незав.", "Аудит", "Коорд.")
@@ -890,6 +897,15 @@ private fun DashboardHome(
                 ) {
                     PipelineNode(Modifier.weight(1f), "03", "Аудит", "Факты и допущения", palette.roleBlue)
                     PipelineNode(Modifier.weight(1f), "04", "Координатор", "Общий вывод", palette.roleAmber)
+                }
+
+                OutlinedButton(
+                    onClick = onAgentOS,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    border = BorderStroke(1.dp, palette.statusStroke),
+                    shape = RoundedCornerShape(13.dp)
+                ) {
+                    Text("Открыть AgentOS · очередь, pipeline, CLI  →", color = palette.accent)
                 }
 
                 Button(
