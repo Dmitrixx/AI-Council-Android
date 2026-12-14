@@ -1,3 +1,13 @@
+# AgentOS 5.0.0-alpha.1
+
+AgentOS is the single Android agent workspace. The 5.0 migration starts with the AgentOS launcher, Home workspace, a durable run-state contract, and a phased plan to replace legacy execution paths without discarding user data.
+
+Architecture: [AGENTOS_5_ARCHITECTURE_RU.md](AGENTOS_5_ARCHITECTURE_RU.md). Migration plan: [AGENTOS_5_MIGRATION_PLAN_RU.md](AGENTOS_5_MIGRATION_PLAN_RU.md).
+
+The previous AI Council engines remain as internal compatibility components until their useful capabilities are migrated and covered by tests.
+
+---
+
 # AI Council 4.0.1
 
 The agent's MCP calls now require explicit user approval even when a remote server advertises `readOnlyHint`; in-flight MCP requests are cancellable, and mismatched JSON-RPC IDs or oversized responses are rejected. GitHub Actions now runs the agent JVM tests and explicitly enables the emulator's software CPU mode on Linux runners without KVM. Version: `4.0.1` / versionCode `269`.
