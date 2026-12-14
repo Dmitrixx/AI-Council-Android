@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import com.aicouncil.app.ocr.OcrDocumentProcessor;
+import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
@@ -2952,6 +2953,9 @@ public class MainActivity extends Activity {
         runButton.setEnabled(false); runButton.setAlpha(0.65f); runButton.setText("Выполняется…"); output.setText("Подключаем экспертов и анализируем задачу…"); output.setTextColor(MUTED); setStatus("Подготовка команды…", TEAL);
         final CouncilExecutionEngine.Request executionRequest = new CouncilExecutionEngine.Request(
                 task, mode, urls, models, keys, roleInstructions, doWebSearch, selectedWebContextMode);
+        final boolean agentOsManagedRun = getIntent() != null
+                && getIntent().getBooleanExtra("agentos_managed_run", false);
+        final String agentOsTaskId = getIntent() == null ? "" : getIntent().getStringExtra("agentos_task_id");
         final CouncilExecutionEngine.Callbacks executionCallbacks = new CouncilExecutionEngine.Callbacks() {
             @Override public boolean isCancelled() { return cancelRequested; }
             @Override public String callApi(int slot, String url, String modelId, String apiKey, String requestPrompt, String role) {
@@ -2961,6 +2965,7 @@ public class MainActivity extends Activity {
             @Override public String partialReport() { return MainActivity.this.buildPartialReport(false); }
             @Override public boolean isApiFailure(String value) { return MainActivity.this.isApiFailure(value); }
             @Override public void onProgress(String message, CouncilExecutionEngine.Tone tone, int progress) {
+                if (agentOsManagedRun) AgentOSWorkspaceStore.onCouncilProgress(MainActivity.this, message, progress);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (message != null && !message.trim().isEmpty()) setStatus(message, colorForEngineTone(tone));
@@ -2968,6 +2973,7 @@ public class MainActivity extends Activity {
                 });
             }
             @Override public void onExpertState(int slot, String message, CouncilExecutionEngine.Tone tone) {
+                if (agentOsManagedRun) AgentOSWorkspaceStore.onCouncilExpertState(MainActivity.this, slot, message);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     setExpertState(slot, message, colorForEngineTone(tone));
@@ -3016,6 +3022,10 @@ public class MainActivity extends Activity {
                 updateLearningFeedbackCard();
                 showHistory();
                 persistWorkspaceLatestResult(task, finalResult, mode, hasFailure, resultWasInterrupted);
+                if (agentOsManagedRun) {
+                    AgentOSWorkspaceStore.finishCouncilRun(
+                            MainActivity.this, task, finalResult, hasFailure, resultWasInterrupted);
+                }
                 if (resultWasInterrupted) setStatus("Остановлено пользователем. Частичный результат сохранён.", RED);
                 else setStatus((hasFailure ? "Завершено с предупреждением" : "Готово") + " · " + elapsedSeconds + " сек. · проверьте важные факты", hasFailure ? RED : TEAL);
                 cancelRequested = false;
