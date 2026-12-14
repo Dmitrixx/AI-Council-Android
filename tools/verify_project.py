@@ -15,7 +15,7 @@ GRADLE = ROOT / "app" / "build.gradle"
 SIGNALS = ROOT / "app" / "src" / "main" / "java" / "com" / "aicouncil" / "app" / "DeliberationSignals.java"
 
 EXPECTED_VERSION = "5.0.0-alpha.1"
-EXPECTED_CODE = 277
+EXPECTED_CODE = 278
 
 REQUIRED_POLICIES = [
     "VerdictClosurePolicy",
