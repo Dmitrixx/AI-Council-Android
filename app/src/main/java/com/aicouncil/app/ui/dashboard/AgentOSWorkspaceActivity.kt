@@ -57,6 +57,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.aicouncil.app.AgentActivity
 import com.aicouncil.app.MainActivity
+import com.aicouncil.app.runtime.AgentOSRuntimeRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -154,7 +155,7 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             return
         }
         AgentOSWorkspaceStore.beginCouncilRun(this, taskId, task)
-        startActivity(Intent(this, MainActivity::class.java).apply {
+        val intent = Intent(this, MainActivity::class.java).apply {
             putExtra("workspace_screen", 0)
             putExtra("workspace_task", task)
             putExtra("workspace_mode", mode.coerceIn(0, 4))
@@ -163,7 +164,8 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             putExtra("workspace_return_to_compose", true)
             putExtra("agentos_managed_run", true)
             putExtra("agentos_task_id", taskId)
-        })
+        }
+        startWithDurableRun(task, taskId, "multi_agent_review", "legacy-council", intent)
     }
 
     fun runAgent(task: String, profileId: String, taskId: String = "") {
@@ -173,13 +175,65 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             return
         }
         AgentOSWorkspaceStore.beginAgentRun(this, taskId, task, profile.name)
-        startActivity(Intent(this, AgentActivity::class.java).apply {
+        val intent = Intent(this, AgentActivity::class.java).apply {
             putExtra("agentos_task_prompt", task)
             putExtra("agentos_profile_id", profileId)
             putExtra("agentos_task_id", taskId)
             putExtra("agentos_auto_run", true)
             putExtra("agentos_managed_run", true)
-        })
+        }
+        startWithDurableRun(task, taskId, profileId, profile.getModelOverride(), intent)
+    }
+
+    private fun startWithDurableRun(
+        task: String,
+        taskId: String,
+        agentId: String,
+        modelId: String,
+        intent: Intent
+    ) {
+        val accepted = AgentOSRuntimeRepository.createAndStartRunAsync(
+            applicationContext,
+            taskId,
+            task,
+            agentId,
+            "shared-provider-catalog",
+            modelId,
+            12,
+            0L,
+            object : AgentOSRuntimeRepository.RunStartCallback {
+                override fun onReady(runId: String?, error: String?) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            if (!runId.isNullOrBlank()) {
+                                AgentOSRuntimeRepository.interruptRunAsync(
+                                    applicationContext, runId, "Execution screen was not opened"
+                                )
+                            }
+                            return@runOnUiThread
+                        }
+                        if (runId.isNullOrBlank()) {
+                            Toast.makeText(
+                                this@AgentOSWorkspaceActivity,
+                                error?.take(120) ?: "Журнал Run недоступен; запускаю совместимый режим",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            intent.putExtra("agentos_run_id", runId)
+                        }
+                        startActivity(intent)
+                    }
+                }
+            }
+        )
+        if (!accepted) {
+            Toast.makeText(
+                this,
+                "Очередь Runtime занята; запуск выполняется без новой записи Run",
+                Toast.LENGTH_LONG
+            ).show()
+            startActivity(intent)
+        }
     }
 
     fun startServer(): Boolean {
