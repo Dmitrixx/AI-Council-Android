@@ -3,7 +3,6 @@ package com.aicouncil.app;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.Service;
 import android.app.ServiceInfo;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -27,10 +26,7 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayDeque;
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -109,12 +105,11 @@ public final class AgentOSAgentWorker extends Worker {
 
             AgentOSWorkspaceStore.AgentProfile profile =
                     AgentOSWorkspaceStore.getProfile(context, run.agentId);
-            ProviderConfigRepository.ProviderConfig provider = resolveProvider(context, run.providerId);
-            String endpoint = provider == null ? "" : provider.endpoint();
+            RuntimeProvider provider = resolveProvider(context, run.providerId);
+            String endpoint = provider == null ? "" : provider.endpoint;
             String model = run.modelId == null || run.modelId.trim().isEmpty()
                     ? (provider == null ? "" : provider.model()) : run.modelId.trim();
-            String apiKey = provider != null && provider.isSecretReadable()
-                    ? provider.apiKeyForRequest() : "";
+            String apiKey = provider != null && provider.apiKey;
             if (endpoint.isEmpty() || model.isEmpty() || !EndpointPolicy.isAllowedApiBase(endpoint)) {
                 return failRun(context, runtime, run, "Не настроен совместимый AI-провайдер для фонового агента.");
             }
@@ -234,8 +229,9 @@ public final class AgentOSAgentWorker extends Worker {
         WebPageFetchClient fetcher = activeFetcher;
         if (fetcher != null) fetcher.cancelAll();
         if (!completedNormally && activeRunId != null && !activeRunId.isEmpty()) {
-            pauseRun(getApplicationContext(), new AgentOSRuntimeRepository(getApplicationContext()),
-                    activeRunId, activeTaskId, "WorkManager stopped the background agent");
+                AgentOSRuntimeExecutor.submit(() -> pauseRun(getApplicationContext(),
+                    new AgentOSRuntimeRepository(getApplicationContext()), activeRunId,
+                    activeTaskId, "WorkManager stopped the background agent"));
         }
         super.onStopped();
     }
@@ -270,18 +266,22 @@ public final class AgentOSAgentWorker extends Worker {
         }
     }
 
-    private static ProviderConfigRepository.ProviderConfig resolveProvider(Context context, String providerId) {
+    private static RuntimeProvider resolveProvider(Context context, String providerId) {
         if (providerId != null && providerId.startsWith("slot:")) {
             try {
                 int index = Integer.parseInt(providerId.substring("slot:".length()));
                 ProviderConfigRepository.ProviderConfig selected =
                         ProviderConfigRepository.getProvider(context, index);
-                if (selected != null && selected.isConfigured() && selected.isSecretReadable()) return selected;
+                if (selected != null && selected.isConfigured() && selected.isSecretReadable()) {
+                    return new RuntimeProvider(selected.endpoint(), selected.model(), selected.apiKeyForRequest());
+                }
             } catch (Exception ignored) { }
         }
         ProviderConfigRepository.ProviderConfig primary =
                 ProviderConfigRepository.getPrimaryProvider(context);
-        if (primary != null && primary.isConfigured() && primary.isSecretReadable()) return primary;
+        if (primary != null && primary.isConfigured() && primary.isSecretReadable()) {
+            return new RuntimeProvider(primary.endpoint(), primary.model(), primary.apiKeyForRequest());
+        }
 
         SharedPreferences agent = context.getApplicationContext().getSharedPreferences(
                 ProviderConfigRepository.AGENT_PREFS, Context.MODE_PRIVATE);
@@ -289,9 +289,20 @@ public final class AgentOSAgentWorker extends Worker {
         String model = agent.getString("model", "");
         ProviderSecretCodec.DecodeResult secret =
                 ProviderSecretCodec.decode(agent.getString("s_api", ""));
-        if (endpoint == null || model == null || endpoint.trim().isEmpty() || model.trim().isEmpty()
-                || !secret.isReadable()) return null;
-        return new AgentPreferencesProvider(endpoint.trim(), model.trim(), secret.value()).asProvider();
+        if (endpoint == null || model == null || endpoint.trim().isEmpty()
+                || model.trim().isEmpty() || !secret.isReadable()) return null;
+        return new RuntimeProvider(endpoint.trim(), model.trim(), secret.value());
+    }
+
+    private static final class RuntimeProvider {
+        final String endpoint;
+        final String model;
+        final String apiKey;
+        RuntimeProvider(String endpoint, String model, String apiKey) {
+            this.endpoint = endpoint == null ? "" : endpoint;
+            this.model = model == null ? "" : model;
+            this.apiKey = apiKey == null ? "" : apiKey;
+        }
     }
 
     private static RunStateMachine.Status parseStatus(String value) {
@@ -299,7 +310,7 @@ public final class AgentOSAgentWorker extends Worker {
         catch (Exception invalid) { return RunStateMachine.Status.NEEDS_ATTENTION; }
     }
 
-    private static ForegroundInfo createForegroundInfo(Context context) {
+    private ForegroundInfo createForegroundInfo(Context context) {
         NotificationManager manager =
                 (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager != null) {
@@ -317,8 +328,7 @@ public final class AgentOSAgentWorker extends Worker {
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOngoing(true)
                 .addAction(android.R.drawable.ic_media_pause, "Остановить",
-                        androidx.work.WorkManager.getInstance(context).createCancelPendingIntent(
-                                androidx.work.WorkerParametersPlaceholder.getIdPlaceholder()))
+                        androidx.work.WorkManager.getInstance(context).createCancelPendingIntent(getId()))
                 .build();
 
         if (Build.VERSION.SDK_INT >= 29) {
@@ -388,17 +398,4 @@ public final class AgentOSAgentWorker extends Worker {
         }
     }
 
-    /**
-     * Small adapter so legacy encrypted AgentActivity settings remain a read-only fallback.
-     * The adapter never persists a copied key.
-     */
-    private static final class AgentPreferencesProvider {
-        final String endpoint, model, key;
-        AgentPreferencesProvider(String endpoint, String model, String key) {
-            this.endpoint = endpoint; this.model = model; this.key = key;
-        }
-        ProviderConfigRepository.ProviderConfig asProvider() {
-            return AgentOSWorkerProviderFactory.fromLegacy(endpoint, model, key);
-        }
-    }
 }
