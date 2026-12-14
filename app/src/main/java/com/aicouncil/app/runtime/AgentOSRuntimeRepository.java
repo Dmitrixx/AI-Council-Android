@@ -67,7 +67,7 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
         database.runInTransaction(() -> {
             dao.insertRun(run);
             appendEventInternal(run.id, "", "RUN_QUEUED",
-                    new JSONObject().put("status", run.status).put("taskId", run.taskId).toString(), now);
+                    jsonPayload("status", run.status, "taskId", run.taskId), now);
         });
         return dao.getRun(run.id);
     }
@@ -101,10 +101,8 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
             if (isFinished(next)) current.finishedAt = now;
             dao.updateRun(current);
 
-            JSONObject payload = new JSONObject()
-                    .put("from", previous.name())
-                    .put("to", next.name());
-            appendEventInternal(runId, "", "RUN_STATUS_CHANGED", payload.toString(), now);
+            appendEventInternal(runId, "", "RUN_STATUS_CHANGED",
+                    jsonPayload("from", previous.name(), "to", next.name()), now);
             changed[0] = current;
         });
         return changed[0];
@@ -160,8 +158,8 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
                     ? dao.getStepByIdempotencyKey(runId, idempotencyKey) : step;
             if (saved == null) throw new IllegalStateException("Step checkpoint could not be saved");
             appendEventInternal(runId, saved.id, "STEP_STARTED",
-                    new JSONObject().put("index", saved.stepIndex).put("kind", saved.kind)
-                            .put("executor", saved.executorId).toString(), now);
+                    jsonPayload("index", String.valueOf(saved.stepIndex),
+                            "kind", saved.kind, "executor", saved.executorId), now);
             result[0] = saved;
         });
         return result[0];
@@ -240,6 +238,18 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
                 || status == RunStateMachine.Status.CANCELLED
                 || status == RunStateMachine.Status.TIMED_OUT
                 || status == RunStateMachine.Status.INTERRUPTED;
+    }
+
+    private static String jsonPayload(String... nameValues) {
+        JSONObject json = new JSONObject();
+        try {
+            for (int i = 0; i + 1 < nameValues.length; i += 2) {
+                json.put(nameValues[i], nameValues[i + 1]);
+            }
+            return json.toString();
+        } catch (Exception invalidPayload) {
+            return "{}";
+        }
     }
 
     private static String redactJson(String input, int limit) {
