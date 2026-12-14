@@ -268,7 +268,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     }
 
     if (consoleDialog) ConsoleDialog(console, serverState, serverLabel, { consoleDialog = false }) { command ->
-        val response = consoleCommand(command, context, activity, ::refresh,
+        val response = executeConsoleCommand(command, context, activity, ::refresh,
             { running, label -> serverState = running; serverLabel = label },
             { export("agentos-export.json", it) })
         refresh()
@@ -276,7 +276,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     }
 
     if (commandDialog) CommandDialog({ commandDialog = false }) { prompt ->
-        val response = aiCommand(prompt, context, activity, ::refresh)
+        val response = executeAiCommand(prompt, context, activity, ::refresh)
         refresh()
         response
     }
@@ -346,9 +346,9 @@ private fun DashboardScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(run.task, color = AText, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("${run.route.uppercase()} · ${timeLabel(run.startedAt)}", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                        Text("${run.route.uppercase()} · ${formatTime(run.startedAt)}", color = AMuted, style = MaterialTheme.typography.labelSmall)
                     }
-                    StatePill(run.status)
+                    StatusPill(run.status)
                 }
                 if (run.resultPreview.isNotBlank()) Text(run.resultPreview, color = AMuted, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
@@ -403,7 +403,7 @@ private fun TasksScreen(
             OsCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(task.title, modifier = Modifier.weight(1f), color = AText, fontWeight = FontWeight.Bold)
-                    StatePill(task.status)
+                    StatusPill(task.status)
                 }
                 Text(task.prompt, color = AMuted, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 Text("${task.priority} · режим ${task.mode} · запусков ${task.runCount}", color = AMuted, style = MaterialTheme.typography.labelSmall)
@@ -487,8 +487,8 @@ private fun PipelineScreen(
                             Text("${node.code} · ${node.type}", color = AMuted, style = MaterialTheme.typography.labelSmall)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            StatePill(node.status)
-                            StatePill(if (node.enabled) node.tag else "Disabled")
+                            StatusPill(node.status)
+                            StatusPill(if (node.enabled) node.tag else "Disabled")
                         }
                     }
                     Text(node.payload.take(120), color = AMuted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
@@ -600,7 +600,7 @@ private fun IntegrationsScreen(
                         Text(roles[i], color = AText, fontWeight = FontWeight.SemiBold)
                         Text(if (configured) models[i] else "URL или модель не настроены", color = AMuted, style = MaterialTheme.typography.labelSmall)
                     }
-                    StatePill(if (configured) "Configured" else "Missing")
+                    StatusPill(if (configured) "Configured" else "Missing")
                 }
             }
             Button(onClick = onManageModels, modifier = Modifier.fillMaxWidth(),
