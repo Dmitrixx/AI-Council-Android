@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.aicouncil.app.AgentActivity
+import com.aicouncil.app.AgentOSAgentScheduler
+import com.aicouncil.app.ProviderConfigRepository
 import com.aicouncil.app.MainActivity
 import com.aicouncil.app.runtime.AgentOSRuntimeRepository
 import org.json.JSONArray
@@ -182,7 +184,7 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             putExtra("agentos_auto_run", true)
             putExtra("agentos_managed_run", true)
         }
-        startWithDurableRun(task, taskId, profileId, profile.getModelOverride(), intent)
+        startWithDurableRun(task, taskId, profileId, profile.getModelOverride(), intent, backgroundAgent = true)
     }
 
     private fun startWithDurableRun(
@@ -190,15 +192,21 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
         taskId: String,
         agentId: String,
         modelId: String,
-        intent: Intent
+        intent: Intent,
+        backgroundAgent: Boolean = false
     ) {
+        val sharedProvider = ProviderConfigRepository.getPrimaryProvider(this)
+        val providerId = if (agentId == "multi_agent_review") "legacy-council"
+            else if (sharedProvider != null) "slot:${sharedProvider.slotIndex()}" else "agent-preferences"
+        val resolvedModelId = if (modelId.isNotBlank()) modelId
+            else if (agentId == "multi_agent_review") "" else sharedProvider?.model().orEmpty()
         val accepted = AgentOSRuntimeRepository.createAndStartRunAsync(
             applicationContext,
             taskId,
             task,
             agentId,
-            "shared-provider-catalog",
-            modelId,
+            providerId,
+            resolvedModelId,
             12,
             0L,
             object : AgentOSRuntimeRepository.RunStartCallback {
@@ -218,10 +226,38 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
                                 error?.take(120) ?: "Журнал Run недоступен; запускаю совместимый режим",
                                 Toast.LENGTH_LONG
                             ).show()
-                        } else {
-                            intent.putExtra("agentos_run_id", runId)
+                            startActivity(intent)
+                            return@runOnUiThread
                         }
-                        startActivity(intent)
+
+                        intent.putExtra("agentos_run_id", runId)
+                        if (backgroundAgent) {
+                            if (AgentOSAgentScheduler.enqueue(applicationContext, runId)) {
+                                Toast.makeText(
+                                    this@AgentOSWorkspaceActivity,
+                                    "Агент запущен. Выполнение продолжится в фоне.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                workspaceResumeListener?.invoke()
+                            } else {
+                                AgentOSRuntimeRepository.finishRunAsync(
+                                    applicationContext,
+                                    runId,
+                                    com.aicouncil.app.runtime.RunStateMachine.Status.FAILED,
+                                    "",
+                                    "WorkManager could not enqueue the agent run"
+                                )
+                                intent.removeExtra("agentos_run_id")
+                                Toast.makeText(
+                                    this@AgentOSWorkspaceActivity,
+                                    "Фоновый запуск недоступен; открываю совместимый экран агента",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                startActivity(intent)
+                            }
+                        } else {
+                            startActivity(intent)
+                        }
                     }
                 }
             }
