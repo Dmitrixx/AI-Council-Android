@@ -20,23 +20,6 @@ on:
       - "README_RU.md"
       - "CHANGELOG_RU.md"
       - "README_ARCHITECTURE_RU.md"
-  pull_request:
-    paths:
-      - ".github/workflows/android-build.yml"
-      - "AI-Council-Android-*.zip"
-      - "settings.gradle"
-      - "settings.gradle.kts"
-      - "build.gradle"
-      - "build.gradle.kts"
-      - "gradle.properties"
-      - "app/**"
-      - "tools/**"
-      - ".github/scripts/**"
-      - "README.md"
-      - "README_RU.md"
-      - "CHANGELOG_RU.md"
-      - "README_ARCHITECTURE_RU.md"
-
 permissions:
   contents: write
 
@@ -318,15 +301,9 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || '' }}
         run: |
           set -euo pipefail
           if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
-              echo "available=false" >> "$GITHUB_OUTPUT"
-              echo "::notice::Signed release skipped for a fork PR because repository signing secrets are not exposed to fork workflows."
-              exit 0
-            fi
             echo "::error::Release signing secrets are required: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS."
             exit 1
           fi
@@ -385,7 +362,7 @@ jobs:
           retention-days: 14
 
       - name: Publish signed release APK for every successful build
-        if: steps.release_signing.outputs.available == 'true' && steps.release_signing.outputs.publish_available == 'true' && github.event_name != 'pull_request'
+        if: steps.release_signing.outputs.available == 'true' && steps.release_signing.outputs.publish_available == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         shell: bash
