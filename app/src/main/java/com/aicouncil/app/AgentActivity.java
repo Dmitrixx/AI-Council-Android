@@ -606,15 +606,22 @@ public class AgentActivity extends Activity {
         String endpoint = endpointEt.getText().toString().trim();
         String model = modelEt.getText().toString().trim();
 
-        // When the standalone Agent has no saved model, use the shared primary provider.
-        // Keep a profile-specific model override, but route it through that provider endpoint.
+        // When the standalone Agent has no saved model, reuse a matching configured slot.
+        // Preserve a manually entered non-default endpoint when it has no catalog match.
         if (!hasStandaloneModel) {
-            applyingSharedCredentials = true;
-            endpointEt.setText(primary.endpoint());
-            if (!profileOverridesModel) modelEt.setText(primary.model());
-            applyingSharedCredentials = false;
-            endpoint = primary.endpoint();
-            model = modelEt.getText().toString().trim();
+            boolean endpointIsDefault = endpoint.isEmpty()
+                    || "https://api.openai.com/v1".equalsIgnoreCase(endpoint.replaceAll("/+$", ""));
+            ProviderConfigRepository.ProviderConfig selected =
+                    ProviderConfigRepository.findProviderByEndpoint(this, endpoint);
+            if (selected == null && endpointIsDefault) selected = primary;
+            if (selected != null) {
+                applyingSharedCredentials = true;
+                endpointEt.setText(selected.endpoint());
+                if (!profileOverridesModel) modelEt.setText(selected.model());
+                applyingSharedCredentials = false;
+                endpoint = selected.endpoint();
+                model = modelEt.getText().toString().trim();
+            }
         }
 
         ProviderConfigRepository.ProviderConfig matching =
