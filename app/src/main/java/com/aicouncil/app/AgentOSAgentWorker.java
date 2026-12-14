@@ -108,8 +108,8 @@ public final class AgentOSAgentWorker extends Worker {
             RuntimeProvider provider = resolveProvider(context, run.providerId);
             String endpoint = provider == null ? "" : provider.endpoint;
             String model = run.modelId == null || run.modelId.trim().isEmpty()
-                    ? (provider == null ? "" : provider.model()) : run.modelId.trim();
-            String apiKey = provider != null && provider.apiKey;
+                    ? (provider == null ? "" : provider.model) : run.modelId.trim();
+            String apiKey = provider == null ? "" : provider.apiKey;
             if (endpoint.isEmpty() || model.isEmpty() || !EndpointPolicy.isAllowedApiBase(endpoint)) {
                 return failRun(context, runtime, run, "Не настроен совместимый AI-провайдер для фонового агента.");
             }
@@ -193,10 +193,17 @@ public final class AgentOSAgentWorker extends Worker {
 
             String safeResult = SecretRedactor.redact(result.text, apiKey);
             runtime.finishRun(run.id, RunStateMachine.Status.COMPLETED, safeResult, "");
-            AgentOSWorkspaceStore.finishAgentRun(context, run.taskId, run.taskSnapshot,
-                    safeResult, "", false);
+            if (run.taskId != null && !run.taskId.isEmpty()) {
+                AgentOSWorkspaceStore.updateTask(context, run.taskId, item -> item.copy(
+                        status = "Completed",
+                        result = safeResult.take(12000),
+                        updatedAt = System.currentTimeMillis()
+                ));
+            }
+            AgentOSWorkspaceStore.appendConsole(context, "INFO",
+                    "Background AgentOS run completed: " + run.id);
             AgentOSWorkspaceStore.addNotice(context, "Агент завершил задачу",
-                    run.taskSnapshot.length() > 100 ? run.taskSnapshot.substring(0, 100) : run.taskSnapshot);
+                    "Запуск " + run.id.substring(0, Math.min(8, run.id.length())));
             runtime.recordEvent(run.id, "", "BACKGROUND_WORK_COMPLETED",
                     payload("steps", String.valueOf(result.steps)));
             completedNormally = true;
@@ -239,7 +246,15 @@ public final class AgentOSAgentWorker extends Worker {
         try {
             runtime.finishRun(run.id, RunStateMachine.Status.FAILED, "", safe);
         } catch (Exception ignored) { }
-        AgentOSWorkspaceStore.finishAgentRun(context, run.taskId, run.taskSnapshot, "", safe, false);
+        if (run.taskId != null && !run.taskId.isEmpty()) {
+            AgentOSWorkspaceStore.updateTask(context, run.taskId, item -> item.copy(
+                    status = "Failed",
+                    result = safe.take(12000),
+                    updatedAt = System.currentTimeMillis()
+            ));
+        }
+        AgentOSWorkspaceStore.appendConsole(context, "WARN",
+                "Background AgentOS run failed: " + run.id);
         AgentOSWorkspaceStore.addNotice(context, "Агент завершился с ошибкой", safe);
         completedNormally = true;
         return Result.failure();
