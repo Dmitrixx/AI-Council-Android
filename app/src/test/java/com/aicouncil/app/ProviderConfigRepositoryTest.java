@@ -15,6 +15,10 @@ public class ProviderConfigRepositoryTest {
     public void endpointMatchingDoesNotCrossProviders() {
         assertFalse(ProviderConfigRepository.endpointsMatch(
                 "https://api.example.com/v1", "https://other.example.com/v1"));
+        assertFalse(ProviderConfigRepository.endpointsMatch(
+                "https://api.example.com/V1", "https://api.example.com/v1"));
+        assertFalse(ProviderConfigRepository.endpointsMatch(
+                "https://api.example.com/v1", "http://api.example.com/v1"));
         assertFalse(ProviderConfigRepository.endpointsMatch("", "https://api.example.com/v1"));
         assertFalse(ProviderConfigRepository.endpointsMatch(null, "https://api.example.com/v1"));
     }
