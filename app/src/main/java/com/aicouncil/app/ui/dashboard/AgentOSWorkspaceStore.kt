@@ -124,6 +124,14 @@ object AgentOSWorkspaceStore {
     @JvmStatic fun setTaskStatus(context: Context, taskId: String, status: String) {
         updateTask(context, taskId) { it.copy(status = status, updatedAt = System.currentTimeMillis()) }
     }
+    @JvmStatic fun updateTaskResult(context: Context, taskId: String, status: String, result: String) {
+        val allowed = status in listOf("Queued", "Running", "Paused", "Completed", "Failed")
+        require(allowed) { "Unsupported task status" }
+        updateTask(context, taskId) {
+            it.copy(status = status, result = result.take(12000), updatedAt = System.currentTimeMillis())
+        }
+    }
+
     @JvmStatic fun deleteTask(context: Context, taskId: String) {
         saveTasks(context, getTasks(context).filterNot { it.id == taskId })
         appendConsole(context, "INFO", "Task $taskId removed")
