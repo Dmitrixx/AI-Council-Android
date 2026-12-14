@@ -107,6 +107,23 @@ public final class ProviderConfigRepository {
         return null;
     }
 
+    /** Provider credentials are scoped to an endpoint; model overrides may vary within that provider. */
+    public static ProviderConfig findProviderByEndpoint(Context context, String endpoint) {
+        String wantedEndpoint = normalizeEndpoint(endpoint);
+        if (wantedEndpoint.isEmpty()) return null;
+        for (ProviderConfig provider : getProviders(context)) {
+            if (provider.isConfigured() && endpointsMatch(provider.endpoint(), endpoint)) return provider;
+        }
+        return null;
+    }
+
+    /** Pure normalization helper used by tests and Provider Catalog selection. */
+    public static boolean endpointsMatch(String first, String second) {
+        String a = normalizeEndpoint(first);
+        String b = normalizeEndpoint(second);
+        return !a.isEmpty() && a.equals(b);
+    }
+
     /** Only reuse credentials when both endpoint and model match the saved provider. */
     public static ProviderConfig findMatchingProvider(Context context, String endpoint, String model) {
         String wantedEndpoint = normalizeEndpoint(endpoint);
