@@ -20,6 +20,12 @@ def releaseStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
 def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
 def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
 
+// GitHub Actions uses its monotonically increasing workflow run number for installable updates.
+// Local builds retain the checked-in baseline versionCode.
+def baseVersionCode = 275
+def ciBuildNumber = System.getenv('GITHUB_RUN_NUMBER')?.toInteger()
+def resolvedVersionCode = ciBuildNumber == null ? baseVersionCode : Math.max(baseVersionCode, ciBuildNumber)
+
 android {
     namespace 'com.aicouncil.app'
     enableKotlin = true
@@ -34,7 +40,7 @@ android {
         applicationId 'com.aicouncil.app'
         minSdk 23
         targetSdk 36
-        versionCode 275
+        versionCode resolvedVersionCode
         versionName '4.4.0'
     }
 
@@ -45,7 +51,7 @@ android {
                 storeFile file(releaseKeystorePath)
                 storePassword releaseStorePassword
                 keyAlias releaseKeyAlias
-                keyPassword releaseStorePassword
+                keyPassword releaseKeyPassword
             }
         }
     }
