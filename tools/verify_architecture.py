@@ -84,7 +84,8 @@ check("material import opens the existing OCR screen", 'putExtra("workspace_open
 main_source = (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java").read_text(encoding="utf-8")
 check("MainActivity consumes Compose task/mode/search/import extras", all(marker in main_source for marker in ('hasExtra("workspace_task")', 'hasExtra("workspace_mode")', 'hasExtra("workspace_web_search")', 'workspace_auto_run')))
 check("workspace hand-off instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceIntentHandoffTest.java").is_file())
-check("Compose semantics test targets the task-first screen", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file() and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").read_text(encoding="utf-8") for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет")))
+check("legacy Compose dashboard regression test remains during migration", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file() and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").read_text(encoding="utf-8") for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет")))
+check("AgentOS launcher instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSLauncherTest.kt").is_file())
 
 
 workspace_main = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"
