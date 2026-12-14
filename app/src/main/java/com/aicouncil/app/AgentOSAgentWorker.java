@@ -228,11 +228,8 @@ public final class AgentOSAgentWorker extends Worker {
         if (search != null) search.cancelAll();
         WebPageFetchClient fetcher = activeFetcher;
         if (fetcher != null) fetcher.cancelAll();
-        if (!completedNormally && activeRunId != null && !activeRunId.isEmpty()) {
-                AgentOSRuntimeExecutor.submit(() -> pauseRun(getApplicationContext(),
-                    new AgentOSRuntimeRepository(getApplicationContext()), activeRunId,
-                    activeTaskId, "WorkManager stopped the background agent"));
-        }
+        // doWork() persists PAUSED on the worker thread when cancellation is observed.
+        // Avoid a second asynchronous transition that could race a rescheduled retry.
         super.onStopped();
     }
 
