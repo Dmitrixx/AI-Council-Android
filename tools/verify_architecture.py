@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Verify the architecture migration, tracked sources, and offline-safe build wiring."""
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+errors = []
+
+def check(label, condition):
+    if condition:
+        print("PASS:", label)
+    else:
+        errors.append(label)
+        print("FAIL:", label)
+
+gradle = (ROOT / "app/build.gradle").read_text(encoding="utf-8")
+manifest_path = ROOT / "app/src/main/AndroidManifest.xml"
+store = (ROOT / "app/src/main/java/com/aicouncil/app/LocalDataStore.java").read_text(encoding="utf-8")
+executors = (ROOT / "app/src/main/java/com/aicouncil/app/AppExecutors.java").read_text(encoding="utf-8")
+workflow = (ROOT / ".github/workflows/android-build.yml").read_text(encoding="utf-8")
+restore = (ROOT / ".github/scripts/apply_mainactivity_extract_all.py").read_text(encoding="utf-8")
+executor_script = (ROOT / ".github/scripts/apply_runtime_architecture.py").read_text(encoding="utf-8")
+activity = ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java"
+
+check("complete MainActivity is checked into the repository", activity.is_file() and activity.stat().st_size > 100000)
+check("compileSdk 37.2 and Kotlin Compose are enabled", "version = release(37)" in gradle and "minorApiLevel = 2" in gradle and "enableKotlin = true" in gradle and "compose true" in gradle)
+check("minSdk 23 and targetSdk 36 are preserved", "minSdk 23" in gradle and "targetSdk 36" in gradle)
+check("Java and Kotlin bytecode targets are aligned to 11", "sourceCompatibility JavaVersion.VERSION_11" in gradle and "targetCompatibility JavaVersion.VERSION_11" in gradle)
+check("Compose compiler implementation is resolved from Maven Central", "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.10" in gradle and "apply plugin: 'org.jetbrains.kotlin.plugin.compose'" in gradle)
+check("Material 3 uses the minSdk-23 compatible stable BOM", "androidx.compose.material3:material3" in gradle and "compose-bom:2026.09.00" in gradle and "2026.12.00" not in gradle)
+check("Room runtime and Java annotation processor are present", "room-runtime:2.8.5" in gradle and "room-compiler:2.8.5" in gradle)
+entity = ROOT / "app/src/main/java/com/aicouncil/app/data/local/LocalPayloadEntity.java"
+check("Room maps the legacy local_payload table", "LocalCouncilDatabase" in store and entity.is_file() and 'tableName = "local_payload"' in entity.read_text(encoding="utf-8"))
+check("migration allow-list contains only history/projects/drafts/mode", '"history", "projects", "draftPrompt", "draftFollowUp", "draftMode"' in store and "apiKey" not in store)
+check("Room writes are queued away from the main thread", "storage.execute" in store and "awaitIo" in store)
+
+android_ns = "{http://schemas.android.com/apk/res/android}"
+manifest_root = ET.parse(str(manifest_path)).getroot()
+application = manifest_root.find("application")
+activities = {node.attrib.get(android_ns + "name"): node for node in application.findall("activity")}
+launchers = []
+for name, node in activities.items():
+    for intent in node.findall("intent-filter"):
+        actions = [item.attrib.get(android_ns + "name") for item in intent.findall("action")]
+        categories = [item.attrib.get(android_ns + "name") for item in intent.findall("category")]
+        if "android.intent.action.MAIN" in actions and "android.intent.category.LAUNCHER" in categories:
+            launchers.append(name)
+
+check("Compose dashboard is the single launcher", launchers == [".ui.dashboard.ComposeDashboardActivity"])
+check("AgentActivity is internal and has no second launcher", ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false" and not activities[".AgentActivity"].findall("intent-filter"))
+check("full council and agent screens remain registered internally", ".MainActivity" in activities and activities[".MainActivity"].attrib.get(android_ns + "exported") == "false" and ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false")
+check("council, search, IO and Room storage methods are defined and wired", all(("ExecutorService " + name + "()") in executors for name in ("background", "council", "search", "io", "storage")) and all(marker in executor_script for marker in ("AppExecutors.council()", "AppExecutors.search()", "AppExecutors.io()")))
+check("workflow installs Android API 37.2 extension 25 package", "platforms;android-37.2-ext25" in workflow)
+check("workflow applies the executor split", "apply_runtime_architecture.py" in workflow)
+check("MainActivity validator has no network fallback", "urllib" not in restore and "raw.githubusercontent.com" not in restore)
+check("pull-request CI does not boot an Android emulator", all(marker not in workflow for marker in ("android-emulator-runner", "emulator-boot-timeout", "android-ui-diagnostics-")))
+check("workflow intentionally skips assembling an installable debug APK", "testDebugUnitTest" in workflow and "assembleRelease" in workflow and "app:assembleDebug" not in workflow and "app/build/outputs/apk/debug/app-debug.apk" not in workflow)
+check("workflow publishes the signed release APK and SHA-256 checksum as an artifact", "ai-council-release-apk-" in workflow and "app-release.apk.sha256" in workflow and "Build signed release APK" in workflow and "actions/upload-artifact@" in workflow)
+check("push builds are enabled for every repository branch", "branches:\n      - '**'" in workflow)
+check("all non-fork builds prepare the persistent release signing key", "id: release_signing" in workflow and "ANDROID_KEYSTORE_BASE64" in workflow and "steps.release_signing.outputs.available == 'true'" in workflow)
+check("every signed build is packaged and published as a GitHub Release", "assembleRelease" in workflow and "Publish signed release APK for every successful build" in workflow and "gh release create" in workflow)
+check("release publishing uses the dedicated repository RELEASE_TOKEN", "RELEASE_TOKEN" in workflow and "GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}" in workflow and "publish_available == 'true'" in workflow)
+check("workflow runs once per branch push without a duplicate pull_request trigger", "branches:\n      - '**'" in workflow and "pull_request:" not in workflow)
+check("signed APK remains available as an Actions artifact when release token is missing", "ai-council-release-apk-" in workflow and "RELEASE_TOKEN secret is missing" in workflow)
+check("each build receives a unique GitHub Release tag", 'tag="v${version}-build.${build_number}"' in workflow)
+check("Gradle assigns monotonically increasing CI version codes", "System.getenv('GITHUB_RUN_NUMBER')" in gradle and "Math.max(baseVersionCode, ciBuildNumber)" in gradle and "versionCode resolvedVersionCode" in gradle)
+check("release PKCS12 signing uses the store password for the private key", "keyPassword releaseStorePassword" in gradle and "ANDROID_KEY_PASSWORD" not in workflow)
+check("push and pull-request builds from the same branch share one concurrency slot", "github.head_ref || github.ref_name" in workflow)
+check("Maven Central HTTP 429 errors receive six exponential-backoff attempts", "for attempt in 1 2 3 4 5 6" in workflow and "Maven Central rate limit (HTTP 429)" in workflow and "delay=$((attempt * 20))" in workflow)
+check("Room migration regression test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/LocalDataStoreRoomTest.java").is_file())
+check("Compose semantics test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file())
+check("serial IO executor smoke test exists", (ROOT / "tools/desktop_smoke/src/com/aicouncil/app/AppExecutorsSmokeTest.java").is_file())
+
+
+compose_path = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"
+compose = compose_path.read_text(encoding="utf-8") if compose_path.is_file() else ""
+check("Compose launcher opens the task-first workspace", all(marker in compose for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет", "Состав команды")))
+check("all five analysis modes remain visible", all(marker in compose for marker in ("Быстрый", "Совет", "Проверка", "Разбор", "Авто")))
+check("main CTA hands task, selected mode and auto-run to MainActivity", all(marker in compose for marker in ('putExtra("workspace_task"', 'putExtra("workspace_mode"', 'putExtra("workspace_auto_run", true)')))
+check("web-search setting is handed to the existing request flow", 'putExtra("workspace_web_search", web)' in compose)
+check("material import opens the existing OCR screen", 'putExtra("workspace_open_import", true)' in compose and "showImportSheet" in (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java").read_text(encoding="utf-8"))
+main_source = (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java").read_text(encoding="utf-8")
+check("MainActivity consumes Compose task/mode/search/import extras", all(marker in main_source for marker in ('hasExtra("workspace_task")', 'hasExtra("workspace_mode")', 'hasExtra("workspace_web_search")', 'workspace_auto_run')))
+check("workspace hand-off instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceIntentHandoffTest.java").is_file())
+check("Compose semantics test targets the task-first screen", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file() and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").read_text(encoding="utf-8") for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет")))
+
+
+workspace_main = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"
+workspace = workspace_main.read_text(encoding="utf-8") if workspace_main.is_file() else ""
+check("Compose restores and persists draft/mode/search preferences", all(marker in workspace for marker in ['getSharedPreferences("settings"', 'putString("draftPrompt"', 'putInt("mode"', 'putBoolean("webSearchEnabled"']))
+check("legacy draftMode Int and String values are both handled", "settings.getInt(\"draftMode\"" in workspace and "settings.getString(\"draftMode\"" in workspace and "ClassCastException" in workspace)
+check("workspace respects strict local-only search policy", "enabled = !localOnlyMode" in workspace and "webSearch = !localOnlyMode" in workspace)
+check("workspace follows saved/system light and dark theme", "UiThemePolicy.useLightTheme" in workspace and "lightColorScheme(" in workspace and "darkColorScheme(" in workspace)
+check("configured provider status is based on saved endpoint/model pairs", '"url$index"' in workspace and '"model$index"' in workspace and '"МОДЕЛИ $configuredProviders/4"' in workspace)
+check("MainActivity restores the latest Compose draft before Room fallback", 'prefs.getString("draftPrompt", null)' in main_source and 'dataStore.getString("draftPrompt", "")' in main_source)
+check("MainActivity mirrors drafts and mode to the shared preference contract", all(marker in main_source for marker in ('.putString("draftPrompt", savedPrompt)', '.putString("draftFollowUp", savedFollowUp)', '.putInt("mode", savedMode)')))
+check("workspace preference and privacy regression tests exist", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspacePreferencesPersistenceTest.kt").is_file())
+check("Compose task, mode and run controls expose stable accessibility test tags", all(marker in workspace for marker in ('testTag("workspace.taskInput")', 'testTag("workspace.mode.$index")', 'testTag("workspace.run")')))
+
+
+check("workspace respects system-bar safe area and contrast-aware role palette", ".statusBarsPadding()" in workspace and "roleBlue" in workspace and "roleAmber" in workspace)
+workspace_state_test = ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspacePreferencesPersistenceTest.kt"
+workspace_state_source = workspace_state_test.read_text(encoding="utf-8") if workspace_state_test.is_file() else ""
+check("workspace preference tests use current Compose testing v2 API", "junit4.v2.createEmptyComposeRule" in workspace_state_source)
+check("legacy draftMode Int and String migration paths are covered", "acceptsLegacyIntegerDraftMode" in workspace_state_source and 'putString("draftMode", "4")' in workspace_state_source)
+
+
+workspace_result_card = all(marker in workspace for marker in (
+    "LatestResultCard(", "Последний результат", "workspace.latestResult.details",
+    'putExtra("workspace_return_to_compose", true)',
+    "openLatestResultDetails(focusFollowUp = false)",
+    "onCopyLatestResult"
+))
+check("Compose shows the latest answer and offers copy/details actions", workspace_result_card)
+check("MainActivity persists latest result and returns to Compose after a completed request", all(marker in main_source for marker in (
+    "persistWorkspaceLatestResult(task, finalResult, mode, hasFailure, resultWasInterrupted)",
+    "returnToComposeAfterTask",
+    "dataStore.flush()",
+    "finish();"
+)))
+check("MainActivity can reopen the complete legacy expert/coordinator report", all(marker in main_source for marker in (
+    'getBooleanExtra("workspace_open_latest_result", false)',
+    "restoreLatestWorkspaceResult()",
+    "renderResultCards(result)"
+)))
+check("Compose latest-result presentation regression test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").is_file())
+check("legacy detailed-result restoration test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").is_file())
+
+
+check("Compose returns to the workspace after a real council run", 'putExtra("workspace_return_to_compose", true)' in workspace)
+check("Compose renders a last-result card with copy and detailed report actions", all(marker in workspace for marker in ("LatestResultCard(", "workspace.latestResult", "workspace.latestResult.details", "onCopyLatestResult")))
+check("MainActivity stores the latest result only after Room history is written", all(marker in main_source for marker in ("saveToHistory(task, finalResult, mode)", "persistWorkspaceLatestResult(task, finalResult, mode, hasFailure, resultWasInterrupted)", "dataStore.flush()")))
+check("MainActivity restores detailed report without rerunning the models", all(marker in main_source for marker in ('workspace_open_latest_result', "restoreLatestWorkspaceResult()", "renderResultCards(result)")))
+check("Compose result presentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").is_file())
+check("full Room result restoration test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").is_file())
+
+
+check("latest result snapshot is capped and stored without provider configuration", "limitText(safeResult, 60000)" in main_source and "workspaceLatestResult" in main_source and "apiKey" not in main_source[main_source.find("private void persistWorkspaceLatestResult"):main_source.find("private void restoreLatestWorkspaceResult")])
+check("detailed report prefers the full Room history answer to the bounded snapshot", all(marker in main_source for marker in ("authoritative full response and dialogue from Room history", 'new JSONArray(dataStore.getString("history", "[]"))', 'item.optString("answer", "")', "fullAnswer")))
+check("result presentation test covers both normal and partial/truncated answers", all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ("rendersLatestResultAndStructuredCouncilRoles", "showsInterruptedAndTruncatedResultStates")))
+check("Room detail test verifies full result restoration", "assertEquals(\"The complete Room answer must replace its bounded snapshot\"" in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").read_text(encoding="utf-8"))
+
+
+check("Compose renders structured expert/coordinator sections from CouncilResultModel", all(marker in workspace for marker in ("CouncilResultModel.parse(task, mode, result, durations)", "ExpertSummaryCard(", "workspace.latestResult.expertsToggle", "workspace.latestResult.coordinator")))
+check("Compose exposes a continuation route into the existing follow-up form", 'putExtra("workspace_focus_followup", focusFollowUp)' in workspace and "onContinueDialogue" in workspace)
+check("MainActivity opens the previous result and focuses the existing follow-up input", all(marker in main_source for marker in ('getBooleanExtra("workspace_focus_followup", false)', "followUpInput.requestFocus()", "showSoftInput(followUpInput")))
+check("structured council result parser JVM tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/CouncilResultModelTest.java").is_file())
+check("Compose result tests assert three experts and the separate coordinator", all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ("workspace.latestResult.expert.0", "workspace.latestResult.expert.1", "workspace.latestResult.expert.2", "workspace.latestResult.coordinator")))
+
+
+result_model_source = (ROOT / "app/src/main/java/com/aicouncil/app/CouncilResultModel.java").read_text(encoding="utf-8")
+check("Compose consumes the shared structured CouncilResultModel parser and measured slot durations", "CouncilResultModel.parse(task, mode, result, durations)" in workspace and all(marker in result_model_source for marker in ("public final List<ExpertResult> experts", "public final ExpertResult coordinator", "public final boolean interrupted")))
+check("Compose exposes each independent expert and the separate coordinator", all(marker in workspace for marker in ("workspace.latestResult.expert.$index", "workspace.latestResult.coordinator", "ExpertSummaryCard(")))
+check("follow-up reuses MainActivity's existing input and keyboard route", all(marker in main_source for marker in ('getBooleanExtra("workspace_focus_followup", false)', "followUpInput.requestFocus()", "showSoftInput(followUpInput")))
+check("CouncilResultModel pure-Java contract tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/CouncilResultModelTest.java").is_file())
+check("Compose result test covers all four structured roles", all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ("workspace.latestResult.expert.0", "workspace.latestResult.expert.1", "workspace.latestResult.expert.2", "workspace.latestResult.coordinator", "workspace.latestResult.continue")))
+
+
+check("successful and failed follow-ups refresh the latest Compose result snapshot", all(marker in main_source for marker in ("runFollowUp()", "saveToHistory(originalTask, latestFollowUpResult, lastCompletedMode)", "latestFollowUpResult, lastCompletedMode, failed, false", "persistWorkspaceLatestResult(")))
+check("cancelled follow-up does not overwrite the previous result", "if (!cancelRequested)" in main_source[main_source.find("private void runFollowUp"):main_source.find("private JSONArray copyDialogueForRequest")])
+check("continue-dialogue launch focuses the existing follow-up editor", all(marker in main_source for marker in ('getBooleanExtra("workspace_focus_followup", false)', "followUpInput.requestFocus()", "showSoftInput(followUpInput")))
+check("Compose action routes to the existing follow-up field", 'putExtra("workspace_focus_followup", focusFollowUp)' in workspace and "openLatestResultDetails(focusFollowUp = true)" in workspace)
+check("CouncilResultModel parser contract tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/CouncilResultModelTest.java").is_file())
+check("follow-up route regression asserts the existing editor is focused", "followUp.isShown() && followUp.hasFocus()" in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceLatestResultDetailsTest.java").read_text(encoding="utf-8"))
+
+
+check("real per-slot durations are persisted and consumed by Compose result cards", all(marker in main_source for marker in ('putString("workspaceLatestDurations", durationValues.toString())', "streamingExpertDurationMs")) and "CouncilResultModel.parse(task, mode, result, durations)" in workspace)
+check("follow-up updates the selected slot duration before refreshing the latest result", "streamingExpertDurationMs[expertIndex] = Math.max(0L, System.currentTimeMillis() - started)" in main_source)
+check("JVM and Compose tests cover expert, coordinator and duration mapping", all(marker in (ROOT / "app/src/test/java/com/aicouncil/app/CouncilResultModelTest.java").read_text(encoding="utf-8") for marker in ("separatesThreeIndependentExpertsFromCoordinator", "assertEquals(1500L, result.coordinator.durationMs)")) and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceResultPresentationTest.kt").read_text(encoding="utf-8") for marker in ('"workspace.latestResult.coordinator"', '"1.2 с"', '"1.5 с"')))
+
+if errors:
+    print("Architecture verification failed: %d checks" % len(errors))
+    sys.exit(1)
+print("Architecture verification passed")

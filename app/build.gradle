@@ -1,25 +1,72 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // Resolve the Kotlin Compose compiler implementation directly from Maven Central.
+        classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.10'
+    }
+}
+
 plugins {
     id 'com.android.application'
 }
 
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+def releaseKeystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+def releaseStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+
+// GitHub Actions uses its monotonically increasing workflow run number for installable updates.
+// Local builds retain the checked-in baseline versionCode.
+def baseVersionCode = 277
+def ciBuildNumber = System.getenv('GITHUB_RUN_NUMBER')?.toInteger()
+def resolvedVersionCode = ciBuildNumber == null ? baseVersionCode : Math.max(baseVersionCode, ciBuildNumber)
+
 android {
     namespace 'com.aicouncil.app'
-    enableKotlin = false
-    compileSdk 36
+    enableKotlin = true
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         applicationId 'com.aicouncil.app'
         minSdk 23
         targetSdk 36
-        versionCode 268
-        versionName '4.0.0'
+        versionCode resolvedVersionCode
+        versionName '4.4.2'
+    }
+
+    signingConfigs {
+        release {
+            // The private keystore is supplied only by GitHub Actions secrets.
+            if (releaseKeystorePath) {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                // PKCS12 keystores used by this workflow share the store and private-key password.
+                keyPassword releaseStorePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+        }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
     }
+    buildFeatures { compose true }
 }
 
 dependencies {
@@ -29,8 +76,26 @@ dependencies {
     implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
     implementation 'androidx.exifinterface:exifinterface:1.4.2'
 
+    // This tested stable BOM keeps Material3 1.4.0 compatible with minSdk 23.
+    implementation platform('androidx.compose:compose-bom:2026.09.00')
+    androidTestImplementation platform('androidx.compose:compose-bom:2026.09.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+
+    implementation 'androidx.room:room-runtime:2.8.5'
+    annotationProcessor 'androidx.room:room-compiler:2.8.5'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+
+    androidTestImplementation 'androidx.test:core:1.6.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test:rules:1.6.1'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }

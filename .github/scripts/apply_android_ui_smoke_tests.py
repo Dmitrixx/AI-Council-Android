@@ -77,8 +77,10 @@ test_content = r'''package com.aicouncil.app;
 
 import android.view.View;
 import android.widget.Button;
+import android.widget.TextView;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.ActivityTestRule;
 
 import org.junit.Rule;
@@ -87,17 +89,17 @@ import org.junit.runner.RunWith;
 
 import java.lang.reflect.Field;
 
-import static androidx.test.espresso.Espresso.onView;
-import static androidx.test.espresso.action.ViewActions.click;
-import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
-import static androidx.test.espresso.matcher.ViewMatchers.isEnabled;
-import static androidx.test.espresso.assertion.ViewAssertions.matches;
-import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
-import static androidx.test.espresso.matcher.ViewMatchers.withText;
-import static org.hamcrest.Matchers.anyOf;
-import static org.hamcrest.Matchers.is;
-import static org.hamcrest.Matchers.not;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
+/**
+ * Covers the legacy execution Activity's cancellation handler.
+ *
+ * Workspace navigation itself is covered by ComposeDashboardSemanticsTest.
+ * The legacy Activity is intentionally not the launcher, so this test exercises
+ * its real click listener directly instead of relying on Espresso window focus.
+ */
 @RunWith(AndroidJUnit4.class)
 public class NavigationAndCancellationSmokeTest {
     @Rule
@@ -105,57 +107,56 @@ public class NavigationAndCancellationSmokeTest {
             new ActivityTestRule<>(MainActivity.class);
 
     @Test
-    public void opensAllThreeMainTabsAndUpdatesAccessibleSelection() {
-        onView(withContentDescription(anyOf(
-                is("Открыть раздел: История"),
-                is("Выбран раздел: История")))).perform(click());
-        onView(withText("История задач")).check(matches(isDisplayed()));
-        onView(withContentDescription("Выбран раздел: История")).check(matches(isDisplayed()));
-
-        onView(withContentDescription(anyOf(
-                is("Открыть раздел: Подключения"),
-                is("Выбран раздел: Подключения")))).perform(click());
-        onView(withText("Подключения ИИ")).check(matches(isDisplayed()));
-        onView(withContentDescription("Выбран раздел: Подключения")).check(matches(isDisplayed()));
-
-        onView(withContentDescription(anyOf(
-                is("Открыть раздел: Штаб"),
-                is("Выбран раздел: Штаб")))).perform(click());
-        onView(withText("Ваш ИИ-штаб")).check(matches(isDisplayed()));
-        onView(withContentDescription("Выбран раздел: Штаб")).check(matches(isDisplayed()));
-    }
-
-    @Test
     public void stopButtonSignalsUserCancellationAndDisablesRepeatTap() throws Exception {
-        activityRule.runOnUiThread(() -> {
+        final boolean[] cancellationRequested = new boolean[1];
+        final boolean[] stopEnabled = new boolean[1];
+        final int[] stopVisibility = new int[1];
+        final boolean[] clickHandled = new boolean[1];
+        final String[] statusText = new String[1];
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             try {
+                MainActivity activity = activityRule.getActivity();
+
                 Field working = MainActivity.class.getDeclaredField("working");
                 working.setAccessible(true);
-                working.setBoolean(activityRule.getActivity(), true);
+                working.setBoolean(activity, true);
+
+                Field cancellation = MainActivity.class.getDeclaredField("cancelRequested");
+                cancellation.setAccessible(true);
+                cancellation.setBoolean(activity, false);
 
                 Field stopButtonField = MainActivity.class.getDeclaredField("stopButton");
                 stopButtonField.setAccessible(true);
-                Button stop = (Button) stopButtonField.get(activityRule.getActivity());
+                Button stop = (Button) stopButtonField.get(activity);
                 stop.setVisibility(View.VISIBLE);
                 stop.setEnabled(true);
                 stop.setAlpha(1f);
+
+                Field statusField = MainActivity.class.getDeclaredField("status");
+                statusField.setAccessible(true);
+                TextView status = (TextView) statusField.get(activity);
+
+                clickHandled[0] = stop.performClick();
+                cancellationRequested[0] = cancellation.getBoolean(activity);
+                stopEnabled[0] = stop.isEnabled();
+                stopVisibility[0] = stop.getVisibility();
+                statusText[0] = status.getText().toString();
             } catch (ReflectiveOperationException e) {
                 throw new AssertionError("Cannot prepare cancellation smoke test", e);
             }
         });
 
-        onView(withText("Остановить")).check(matches(isDisplayed())).perform(click());
-        onView(withText("■  Остановка запрошена…")).check(matches(isDisplayed()));
-        onView(withText("Остановить")).check(matches(not(isEnabled())));
+        assertTrue("Stop button click listener must run", clickHandled[0]);
+        assertTrue("Cancellation flag must be set", cancellationRequested[0]);
+        assertEquals("Stop button must remain visible", View.VISIBLE, stopVisibility[0]);
+        assertFalse("Stop button must disable repeat taps", stopEnabled[0]);
+        assertEquals("■  Остановка запрошена…", statusText[0]);
     }
 }
 '''
-if test_path.exists():
-    existing = test_path.read_text(encoding="utf-8")
-    if "opensAllThreeMainTabsAndUpdatesAccessibleSelection" not in existing:
-        raise SystemExit("Unexpected existing instrumentation test")
-else:
-    test_path.write_text(test_content, encoding="utf-8")
+# Always refresh the generated smoke test: older tracked copies used Espresso
+# against a non-launcher Activity and could not reliably acquire window focus.
+test_path.write_text(test_content, encoding="utf-8")
 
-# Ensure the patch can be safely re-run in the workflow without duplicate edits.
-print("Added accessible navigation state and Android instrumentation smoke tests.")
+print("Added accessible navigation state and focus-independent cancellation smoke test.")

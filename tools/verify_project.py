@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 GRADLE = ROOT / "app" / "build.gradle"
 SIGNALS = ROOT / "app" / "src" / "main" / "java" / "com" / "aicouncil" / "app" / "DeliberationSignals.java"
 
-EXPECTED_VERSION = "4.0.0"
-EXPECTED_CODE = 268
+EXPECTED_VERSION = "4.4.2"
+EXPECTED_CODE = 277
 
 REQUIRED_POLICIES = [
     "VerdictClosurePolicy",
@@ -182,13 +182,18 @@ def main() -> int:
     else:
         text = GRADLE.read_text(encoding="utf-8")
         m_name = re.search(r"versionName\s+'([^']+)'", text)
-        m_code = re.search(r"versionCode\s+(\d+)", text)
+        # Keep a stable local baseline while CI assigns a unique, monotonic versionCode.
+        m_code = re.search(r"baseVersionCode\s*=\s*(\d+)", text)
+        if not m_code:
+            m_code = re.search(r"versionCode\s+(\d+)", text)
         name = m_name.group(1) if m_name else None
         code = int(m_code.group(1)) if m_code else None
         if name != EXPECTED_VERSION:
             errors.append(f"versionName mismatch: got {name!r}, expected {EXPECTED_VERSION!r}")
         if code != EXPECTED_CODE:
-            errors.append(f"versionCode mismatch: got {code}, expected {EXPECTED_CODE}")
+            errors.append(f"base versionCode mismatch: got {code}, expected {EXPECTED_CODE}")
+        if "System.getenv('GITHUB_RUN_NUMBER')" not in text or "Math.max(baseVersionCode, ciBuildNumber)" not in text:
+            errors.append("CI versionCode must increase monotonically using GITHUB_RUN_NUMBER")
 
     if not SIGNALS.is_file():
         errors.append(f"missing {SIGNALS}")
