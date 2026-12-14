@@ -128,7 +128,8 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
         database.runInTransaction(() -> {
             AgentOSRunEntity run = requireRun(runId);
             RunStateMachine.Status runStatus = parseStatus(run.status);
-            if (!RunStateMachine.isActive(runStatus)) {
+            if (runStatus != RunStateMachine.Status.PLANNING
+                    && runStatus != RunStateMachine.Status.RUNNING) {
                 throw new IllegalStateException("Cannot begin a step while run is " + runStatus);
             }
 
