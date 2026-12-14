@@ -21,7 +21,7 @@ def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
 
 // GitHub Actions uses its monotonically increasing workflow run number for installable updates.
 // Local builds retain the checked-in baseline versionCode.
-def baseVersionCode = 277
+def baseVersionCode = 278
 def ciBuildNumber = System.getenv('GITHUB_RUN_NUMBER')?.toInteger()
 def resolvedVersionCode = ciBuildNumber == null ? baseVersionCode : Math.max(baseVersionCode, ciBuildNumber)
 
