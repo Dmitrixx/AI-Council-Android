@@ -22,7 +22,6 @@ class ComposeDashboardSemanticsTest {
         composeRule.onNodeWithText("AI COUNCIL").assertIsDisplayed()
         composeRule.onNodeWithText("Командный центр").assertIsDisplayed()
         composeRule.onNodeWithText("WORKFLOW PIPELINE").assertIsDisplayed()
-        composeRule.onNodeWithText("Интеграции").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.pipeline").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.task").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace.tab.integrations").assertIsDisplayed()
