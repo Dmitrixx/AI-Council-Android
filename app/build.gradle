@@ -18,7 +18,6 @@ apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 def releaseKeystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
 def releaseStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
 def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
-def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
 
 // GitHub Actions uses its monotonically increasing workflow run number for installable updates.
 // Local builds retain the checked-in baseline versionCode.
@@ -51,7 +50,8 @@ android {
                 storeFile file(releaseKeystorePath)
                 storePassword releaseStorePassword
                 keyAlias releaseKeyAlias
-                keyPassword releaseKeyPassword
+                // PKCS12 keystores used by this workflow share the store and private-key password.
+                keyPassword releaseStorePassword
             }
         }
     }
