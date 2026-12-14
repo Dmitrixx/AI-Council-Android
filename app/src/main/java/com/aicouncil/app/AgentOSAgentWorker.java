@@ -194,11 +194,7 @@ public final class AgentOSAgentWorker extends Worker {
             String safeResult = SecretRedactor.redact(result.text, apiKey);
             runtime.finishRun(run.id, RunStateMachine.Status.COMPLETED, safeResult, "");
             if (run.taskId != null && !run.taskId.isEmpty()) {
-                AgentOSWorkspaceStore.updateTask(context, run.taskId, item -> item.copy(
-                        status = "Completed",
-                        result = safeResult.take(12000),
-                        updatedAt = System.currentTimeMillis()
-                ));
+                AgentOSWorkspaceStore.updateTaskResult(context, run.taskId, "Completed", safeResult);
             }
             AgentOSWorkspaceStore.appendConsole(context, "INFO",
                     "Background AgentOS run completed: " + run.id);
@@ -247,11 +243,7 @@ public final class AgentOSAgentWorker extends Worker {
             runtime.finishRun(run.id, RunStateMachine.Status.FAILED, "", safe);
         } catch (Exception ignored) { }
         if (run.taskId != null && !run.taskId.isEmpty()) {
-            AgentOSWorkspaceStore.updateTask(context, run.taskId, item -> item.copy(
-                    status = "Failed",
-                    result = safe.take(12000),
-                    updatedAt = System.currentTimeMillis()
-            ));
+            AgentOSWorkspaceStore.updateTaskResult(context, run.taskId, "Failed", safe);
         }
         AgentOSWorkspaceStore.appendConsole(context, "WARN",
                 "Background AgentOS run failed: " + run.id);
