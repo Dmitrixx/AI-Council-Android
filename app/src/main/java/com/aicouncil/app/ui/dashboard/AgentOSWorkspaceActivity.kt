@@ -64,6 +64,7 @@ import java.net.URL
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
+import kotlinx.coroutines.flow.collect
 
 private val ABackground = Color(0xFF0A100C)
 private val ACard = Color(0xFF111914)
@@ -265,6 +266,9 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     }
 
     fun refresh() { revision++ }
+    LaunchedEffect(context) {
+        AgentOSWorkspaceStore.events.collect { revision++ }
+    }
     DisposableEffect(activity) {
         activity.setWorkspaceResumeListener { revision++ }
         onDispose { activity.setWorkspaceResumeListener(null) }
@@ -2133,7 +2137,7 @@ private fun executeConsoleCommand(
         lower == "help" -> """
 help | status | tasks | agents | pipeline
 add task: <text> | run task: <id> | run pipeline: <text>
-server init | server start | server stop | health
+server init | server start | server stop | server token | server rotate | health
 export server.js | export pipeline | clear
         """.trimIndent()
         lower == "status" -> "HTTP: ${if (activity.serverRunning()) "RUNNING" else "STOPPED"} · 127.0.0.1:${activity.serverPort()}\n${AgentOSWorkspaceStore.statusJson(context)}"
@@ -2162,10 +2166,12 @@ export server.js | export pipeline | clear
         }
         lower == "server init" -> {
             AgentOSWorkspaceStore.setServerInitialized(context, true)
-            "Маршруты: /health, /v1/status, /v1/tasks, /v1/agents, POST /v1/tasks, POST /v1/pipeline/run, POST /v1/agents/ask, DELETE /v1/tasks/:id. Выполните server start."
+            AgentOSWorkspaceStore.getOrCreateServerToken(context)
+            "Маршруты защищены Bearer-токеном: /v1/status, /v1/tasks, /v1/agents, POST /v1/tasks, POST /v1/pipeline/run, POST /v1/agents/ask, DELETE /v1/tasks/:id. /health остаётся открытым. Выполните server start."
         }
         lower == "server start" -> {
             AgentOSWorkspaceStore.setServerInitialized(context, true)
+            AgentOSWorkspaceStore.getOrCreateServerToken(context)
             val ok = activity.startServer()
             val message = if (ok) "ONLINE :${activity.serverPort()}" else "ERR: ${activity.serverError()}"
             serverState(ok, message)
@@ -2175,6 +2181,13 @@ export server.js | export pipeline | clear
             activity.stopServer()
             serverState(false, "SERVER: OFF")
             "HTTP сервер остановлен."
+        }
+        lower == "server token" -> {
+            "Authorization: Bearer ${AgentOSWorkspaceStore.getOrCreateServerToken(context)}"
+        }
+        lower == "server rotate" -> {
+            val token = AgentOSWorkspaceStore.rotateServerToken(context)
+            "Новый токен создан. Обновите AGENTOS_TOKEN у подключённых клиентов: $token"
         }
         lower == "health" -> {
             if (!activity.serverRunning()) "Сервер не запущен."
@@ -2198,7 +2211,7 @@ export server.js | export pipeline | clear
         }
         lower == "export server.js" -> {
             export(nodeProxyScript(activity.serverPort()))
-            "Подготовлен Node.js proxy server.js."
+            "Подготовлен Node.js proxy server.js. Получите токен командой server token и задайте AGENTOS_TOKEN перед запуском."
         }
         lower == "export pipeline" -> {
             val json = JSONObject().put("schemaVersion", 1).put("nodes", JSONArray().apply {
@@ -2230,17 +2243,32 @@ export server.js | export pipeline | clear
 
 private fun nodeProxyScript(port: Int): String = """
 // AgentOS local development proxy; requires Node.js 18+ (Termux supported).
-// The Android app must be open and its Console must have run server start.
+// The Android app must be open and its Console must have run "server start".
+// Set AGENTOS_TOKEN to the value shown by the Console command "server token".
 const http = require('node:http');
 const UPSTREAM = process.env.AGENTOS_UPSTREAM || 'http://127.0.0.1:$port';
+const TOKEN = process.env.AGENTOS_TOKEN;
 const PORT = Number(process.env.PORT || 8788);
+if (!TOKEN) {
+  console.error('Missing AGENTOS_TOKEN. Run "server token" in the Android app Console.');
+  process.exit(1);
+}
 const server = http.createServer((req, res) => {
   const target = new URL(req.url || '/', UPSTREAM);
-  const proxy = http.request(target, { method: req.method, headers: { 'content-type': req.headers['content-type'] || 'application/json' } }, upstream => {
+  const proxy = http.request(target, {
+    method: req.method,
+    headers: {
+      'content-type': req.headers['content-type'] || 'application/json',
+      'authorization': 'Bearer ' + TOKEN
+    }
+  }, upstream => {
     res.writeHead(upstream.statusCode || 502, upstream.headers);
     upstream.pipe(res);
   });
-  proxy.on('error', error => { res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: error.message })); });
+  proxy.on('error', error => {
+    res.writeHead(502, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: error.message }));
+  });
   req.pipe(proxy);
 });
 server.listen(PORT, '127.0.0.1', () => console.log('AgentOS proxy on 127.0.0.1:' + PORT));
