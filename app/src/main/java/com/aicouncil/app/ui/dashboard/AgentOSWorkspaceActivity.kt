@@ -122,6 +122,7 @@ internal object AgentOSTaskQueue {
                 compareByDescending<AgentOSWorkspaceStore.TaskItem> { priorityRank(it.priority) }
                     .thenByDescending { it.updatedAt }
                     .thenByDescending { it.createdAt }
+                    .thenBy { it.id }
             )
             .toList()
     }
