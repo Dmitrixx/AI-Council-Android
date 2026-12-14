@@ -46,7 +46,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -249,10 +249,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: JVM unit tests (agent mode)
         working-directory: ${{ steps.source.outputs.project_dir }}
-        run: gradle --no-daemon --stacktrace testDebugUnitTest
+        run: gradle --max-workers=2 testDebugUnitTest app:assembleDebugAndroidTest
 
       - name: Static verification
         working-directory: ${{ steps.source.outputs.project_dir }}
@@ -268,6 +269,62 @@ jobs:
         env:
           JAVA_TOOL_OPTIONS: -XX:+UseSerialGC
 
+      - name: Run Android UI smoke tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 2048
+          emulator-boot-timeout: 1200
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: |
+            set -eu
+            adb start-server >/dev/null 2>&1 || true
+            adb -s emulator-5554 wait-for-device
+            boot=0
+            for attempt in $(seq 1 60); do
+              boot=$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              [ "$boot" = "1" ] && break
+              sleep 2
+            done
+            if [ "$boot" != "1" ]; then
+              echo "Android emulator did not finish booting."
+              adb devices -l || true
+              exit 1
+            fi
+            cd "$GITHUB_WORKSPACE/${{ steps.source.outputs.project_dir }}"
+            adb logcat -c >/dev/null 2>&1 || true
+            rc=1
+            for attempt in 1 2 3; do
+              set +e
+              gradle --max-workers=2 --offline connectedDebugAndroidTest > "$RUNNER_TEMP/aicouncil-gradle-ui.log" 2>&1
+              rc=$?
+              cat "$RUNNER_TEMP/aicouncil-gradle-ui.log"
+              set -e
+              if [ "$rc" -eq 0 ]; then break; fi
+              if ! grep -Eq '429|Too Many Requests' "$RUNNER_TEMP/aicouncil-gradle-ui.log"; then break; fi
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 30)); fi
+            done
+            adb logcat -d -t 2500 > "$RUNNER_TEMP/aicouncil-ui-logcat.txt" 2>/dev/null || true
+            find app/build/outputs/androidTest-results/connected -type f -name "*.xml" -print -exec cat {} + 2>/dev/null || true
+            exit "$rc"
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
+
+      - name: Upload Android UI diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-ui-diagnostics-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/aicouncil-ui-logcat.txt
+            ${{ runner.temp }}/aicouncil-gradle-ui.log
+            ${{ steps.source.outputs.project_dir }}/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Decode and validate release signing key
         if: github.event_name != 'pull_request'
         shell: bash
@@ -353,74 +410,3 @@ jobs:
           else
             gh release create "$tag" --title "AI Council ${version}" --notes-file "$notes" "$asset" "$checksum"
           fi
-
-
-  ui-tests:
-    name: Android UI smoke
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Download prepared source from the build job
-        uses: actions/download-artifact@v8
-        with:
-          name: ai-council-corrected-source-${{ github.run_number }}
-          path: ${{ runner.temp }}/prepared-source
-      - name: Unpack the exact source tested by the build job
-        id: source
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="${{ runner.temp }}/prepared-source/AI-Council-Android-source.zip"
-          test -s "$archive"
-          project_dir="$GITHUB_WORKSPACE/.build-source"
-          mkdir -p "$project_dir"
-          unzip -q "$archive" -d "$project_dir"
-          test -f "$project_dir/settings.gradle" || test -f "$project_dir/settings.gradle.kts"
-          test -f "$project_dir/app/src/main/AndroidManifest.xml"
-          test -f "$project_dir/app/src/androidTest/java/com/aicouncil/app/NavigationAndCancellationSmokeTest.java"
-          echo "project_dir=.build-source" >> "$GITHUB_OUTPUT"
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platforms;android-37.2-ext25 build-tools;36.0.0'
-          log-accepted-android-sdk-licenses: false
-      - name: Set up Gradle 9.6.0
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '9.6.0'
-      - name: Run UI tests on a lighter emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          target: default
-          arch: x86_64
-          profile: pixel_2
-          ram-size: 2048
-          emulator-boot-timeout: 1200
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          # The emulator action executes each script line in a separate shell.
-          # Retry Maven Central/Google repository throttling; previous successful
-          # downloads stay cached for the next attempt.
-          script: cd "$GITHUB_WORKSPACE/${{ steps.source.outputs.project_dir }}" && { adb logcat -c >/dev/null 2>&1 || true; rc=1; for attempt in 1 2 3; do set +e; gradle --no-daemon --max-workers=2 --stacktrace connectedDebugAndroidTest > "$RUNNER_TEMP/aicouncil-gradle-ui.log" 2>&1; rc=$?; cat "$RUNNER_TEMP/aicouncil-gradle-ui.log"; set -e; if [[ "$rc" -eq 0 ]]; then break; fi; if ! grep -Eq '429|Too Many Requests' "$RUNNER_TEMP/aicouncil-gradle-ui.log"; then break; fi; if [[ "$attempt" -lt 3 ]]; then sleep $((attempt * 30)); fi; done; adb logcat -d -t 2500 > "$RUNNER_TEMP/aicouncil-ui-logcat.txt" 2>/dev/null || true; find app/build/outputs/androidTest-results/connected -type f -name "*.xml" -print -exec cat {} + 2>/dev/null || true; exit "$rc"; }
-        env:
-          # The action disables KVM on hosted Linux; current emulator builds require explicit TCG opt-in.
-          ANDROID_I_WANT_MY_TCG: "yes"
-
-      - name: Upload Android UI diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: android-ui-diagnostics-${{ github.run_number }}
-          path: |
-            ${{ runner.temp }}/aicouncil-ui-logcat.txt
-            ${{ runner.temp }}/aicouncil-gradle-ui.log
-            .build-source/app/build/outputs/androidTest-results/connected/
-          if-no-files-found: warn
-          retention-days: 7
