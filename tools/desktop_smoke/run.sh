@@ -10,6 +10,9 @@ LIST="$OUT/sources.txt"
 # JVM unit tests (app/src/test, ./gradlew testDebugUnitTest) and by the Gradle build.
 find "$ROOT/app/src/main/java" "$ROOT/tools/desktop_smoke/src" -name '*.java' \
   ! -name 'MainActivity.java' \
+  # Android-only provider adapter is compiled by Gradle with the Android SDK, not desktop javac. \
+  ! -name 'ProviderConfigRepository.java' \
+  ! -name 'ProviderSecretCodec.java' \
   ! -name 'CouncilCrypto.java' \
   ! -name 'CouncilShell.java' \
   ! -name 'ChipFlowLayout.java' \
