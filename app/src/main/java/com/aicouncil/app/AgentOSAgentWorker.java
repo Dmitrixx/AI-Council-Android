@@ -196,7 +196,16 @@ public final class AgentOSAgentWorker extends Worker {
             }
 
             String safeResult = SecretRedactor.redact(result.text, apiKey);
-            runtime.finishRun(run.id, RunStateMachine.Status.COMPLETED, safeResult, "");
+            try {
+                runtime.finishRun(run.id, RunStateMachine.Status.COMPLETED, safeResult, "");
+            } catch (IllegalStateException stateRace) {
+                AgentOSRunEntity latest = runtime.getRun(run.id);
+                if (latest != null && RunStateMachine.Status.PAUSED.name().equals(latest.status)) {
+                    completedNormally = true;
+                    return Result.success();
+                }
+                throw stateRace;
+            }
             AgentOSWorkspaceStore.finishAgentRun(context, run.taskId, run.taskSnapshot,
                     safeResult, "", false);
             AgentOSWorkspaceStore.appendConsole(context, "INFO",
@@ -219,8 +228,12 @@ public final class AgentOSAgentWorker extends Worker {
                 completedNormally = true;
                 return Result.retry();
             }
-            Log.e(TAG, "Background agent run failed: " + failure.getClass().getSimpleName());
             AgentOSRunEntity run = runtime.getRun(activeRunId);
+            if (run != null && RunStateMachine.Status.PAUSED.name().equals(run.status)) {
+                completedNormally = true;
+                return Result.success();
+            }
+            Log.e(TAG, "Background agent run failed: " + failure.getClass().getSimpleName());
             if (run != null) return failRun(context, runtime, run,
                     "Ошибка фонового агента: " + failure.getClass().getSimpleName());
             completedNormally = true;
@@ -250,9 +263,40 @@ public final class AgentOSAgentWorker extends Worker {
     private Result failRun(Context context, AgentOSRuntimeRepository runtime,
                            AgentOSRunEntity run, String error) {
         String safe = SecretRedactor.redact(error == null ? "Unknown agent error" : error, null);
+        AgentOSRunEntity latest = runtime.getRun(run.id);
+        if (latest == null) {
+            completedNormally = true;
+            return Result.failure();
+        }
+        RunStateMachine.Status current;
+        try {
+            current = RunStateMachine.Status.valueOf(latest.status);
+        } catch (Exception invalidState) {
+            completedNormally = true;
+            return Result.failure();
+        }
+        if (current == RunStateMachine.Status.PAUSED) {
+            completedNormally = true;
+            return Result.success();
+        }
+        if (RunStateMachine.isTerminal(current)) {
+            completedNormally = true;
+            return current == RunStateMachine.Status.FAILED
+                    || current == RunStateMachine.Status.TIMED_OUT
+                    ? Result.failure() : Result.success();
+        }
+
         try {
             runtime.finishRun(run.id, RunStateMachine.Status.FAILED, "", safe);
-        } catch (Exception ignored) { }
+        } catch (Exception stateRace) {
+            AgentOSRunEntity afterRace = runtime.getRun(run.id);
+            if (afterRace != null && RunStateMachine.Status.PAUSED.name().equals(afterRace.status)) {
+                completedNormally = true;
+                return Result.success();
+            }
+            completedNormally = true;
+            return Result.failure();
+        }
         AgentOSWorkspaceStore.finishAgentRun(context, run.taskId, run.taskSnapshot,
                 "", safe, false);
         AgentOSWorkspaceStore.appendConsole(context, "WARN",
