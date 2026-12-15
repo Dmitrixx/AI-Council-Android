@@ -495,13 +495,18 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                     onCouncil = { activity.runCouncil(it.prompt, it.mode, it.id) },
                     onAgent = { activity.runAgent(it.prompt, it.agentId, it.id) },
                     onStatus = { item, state ->
-                        when {
+                        val accepted = when {
                             state == "Paused" -> AgentOSAgentScheduler.pauseTask(context, item.id)
                             state == "Queued" && item.status == "Paused" ->
                                 AgentOSAgentScheduler.resumeTask(context, item.id)
+                            else -> true
                         }
-                        AgentOSWorkspaceStore.setTaskStatus(context, item.id, state)
-                        refresh()
+                        if (accepted) {
+                            AgentOSWorkspaceStore.setTaskStatus(context, item.id, state)
+                            refresh()
+                        } else {
+                            Toast.makeText(context, "Runtime занят: состояние задачи не изменено", Toast.LENGTH_LONG).show()
+                        }
                     },
                     onDelete = { item -> AgentOSWorkspaceStore.deleteTask(context, item.id); refresh() }
                 )
