@@ -351,6 +351,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     var addNode by remember { mutableStateOf(false) }
     var agentDialog by remember { mutableStateOf<AgentOSWorkspaceStore.AgentProfile?>(null) }
     var messageAgent by remember { mutableStateOf<AgentOSWorkspaceStore.AgentProfile?>(null) }
+    var selectedTeam by remember { mutableStateOf<AgentOSTeamPreset?>(null) }
     var webhookDialog by remember { mutableStateOf(false) }
     var consoleDialog by remember { mutableStateOf(false) }
     var commandDialog by remember { mutableStateOf(false) }
@@ -398,6 +399,13 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     val tasks = remember(revision) { AgentOSWorkspaceStore.getTasks(context) }
     val nodes = remember(revision) { AgentOSWorkspaceStore.getNodes(context) }
     val profiles = remember(revision) { AgentOSWorkspaceStore.getProfiles(context) }
+    val providerSettings = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val configuredProviderSlots = remember(revision) {
+        (0..3).count { slot ->
+            !providerSettings.getString("url$slot", "").isNullOrBlank() &&
+                !providerSettings.getString("model$slot", "").isNullOrBlank()
+        }
+    }
     val hooks = remember(revision) { AgentOSWorkspaceStore.getIntegrations(context) }
     val runs = remember(revision) { AgentOSWorkspaceStore.getRuns(context) }
     val notices = remember(revision) { AgentOSWorkspaceStore.getNotifications(context) }
@@ -576,10 +584,13 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                 3 -> AgentsScreen(
                     profiles = profiles,
                     default = AgentOSWorkspaceStore.getDefaultAgent(context),
+                    teamPresets = AgentOSTeamPresets.all,
+                    configuredProviderSlots = configuredProviderSlots,
                     onEdit = { agentDialog = it },
                     onToggle = { profile, enabled -> AgentOSWorkspaceStore.saveProfile(context, profile.copy(enabled = enabled)); refresh() },
                     onDefault = { AgentOSWorkspaceStore.setDefaultAgent(context, it); refresh() },
-                    onMessage = { profile -> messageAgent = profile }
+                    onMessage = { profile -> messageAgent = profile },
+                    onRunTeam = { selectedTeam = it }
                 )
                 else -> IntegrationsScreen(
                     context = context,
@@ -654,6 +665,19 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         messageAgent = null
         if (selected != null) activity.runAgent(prompt, selected.id)
     }
+
+    if (selectedTeam != null) AgentOSTeamRunDialog(
+        preset = selectedTeam!!,
+        configuredProviderSlots = configuredProviderSlots,
+        onDismiss = { selectedTeam = null },
+        onRun = { task ->
+            val preset = selectedTeam
+            selectedTeam = null
+            if (preset != null) {
+                activity.runCouncil(preset.buildPrompt(task), preset.mode, web = preset.webSearch)
+            }
+        }
+    )
 
     if (webhookDialog) WebhookDialog({ webhookDialog = false }) { name, url ->
         try {
@@ -1473,13 +1497,20 @@ private fun ToolbarIcon(icon: String, active: Boolean, onClick: () -> Unit) {
 private fun AgentsScreen(
     profiles: List<AgentOSWorkspaceStore.AgentProfile>,
     default: String,
+    teamPresets: List<AgentOSTeamPreset>,
+    configuredProviderSlots: Int,
     onEdit: (AgentOSWorkspaceStore.AgentProfile) -> Unit,
     onToggle: (AgentOSWorkspaceStore.AgentProfile, Boolean) -> Unit,
     onDefault: (String) -> Unit,
-    onMessage: (AgentOSWorkspaceStore.AgentProfile) -> Unit
+    onMessage: (AgentOSWorkspaceStore.AgentProfile) -> Unit,
+    onRunTeam: (AgentOSTeamPreset) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PageHeading("AUTONOMOUS AGENTS", "Agents", "Один AgentLoopEngine с раздельными system prompt, модельным override и temperature.")
+        PageHeading(
+            "AUTONOMOUS AGENTS",
+            "Agents",
+            "Одиночные профили работают через один AgentLoopEngine. Ниже — тестовые комбинации для мультиэкспертного Совета ИИ."
+        )
         profiles.forEach { profile ->
             OsCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1509,6 +1540,60 @@ private fun AgentsScreen(
                 }
             }
         }
+
+        Divider(color = ABorder)
+        PageHeading(
+            "TEAM PRESETS",
+            "Готовые комбинации",
+            "В каждой комбинации три экспертных слота работают независимо, затем обмениваются критикой; четвёртый слот сводит ответы в итог."
+        )
+        teamPresets.forEach { preset ->
+            OsCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(preset.name, color = AText, fontWeight = FontWeight.Bold)
+                        Text(preset.description, color = AMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    StatusPill("TEAM")
+                }
+                Text(
+                    "Глубокий анализ · 3 эксперта + координатор · " +
+                        if (preset.webSearch) "поиск включён" else "без веб-поиска",
+                    color = AGreenBright,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                preset.roles.sortedBy { it.providerSlot }.forEach { role ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Text(
+                            "ИИ №${role.providerSlot}",
+                            color = if (role.providerSlot == 4) AAmber else AMint,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(role.title, color = AText, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                            Text(role.responsibility, color = AMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                Button(
+                    onClick = { onRunTeam(preset) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
+                ) {
+                    Text("Посмотреть и запустить")
+                }
+            }
+        }
+        Text(
+            "Тестовые комбинации не меняют сохранённые роли и ключи провайдеров. Их состав передаётся только внутри текста запуска.",
+            color = AMuted,
+            style = MaterialTheme.typography.labelSmall
+        )
     }
 }
 
@@ -1871,6 +1956,71 @@ private fun AgentMessageDialog(
         },
         confirmButton = { TextButton(enabled = prompt.isNotBlank(), onClick = { onSend(prompt.trim()) }) { Text("Запустить агента") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+@Composable
+private fun AgentOSTeamRunDialog(
+    preset: AgentOSTeamPreset,
+    configuredProviderSlots: Int,
+    onDismiss: () -> Unit,
+    onRun: (String) -> Unit
+) {
+    var task by rememberSaveable(preset.id) { mutableStateOf(preset.sampleTask) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Тест комбинации: ${preset.name}") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(preset.description, color = AMuted, style = MaterialTheme.typography.bodySmall)
+                Text("Последовательность ролей", color = AText, fontWeight = FontWeight.Bold)
+                preset.roles.sortedBy { it.providerSlot }.forEach { role ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("ИИ №${role.providerSlot} · ${role.title}", color = if (role.providerSlot == 4) AAmber else AMint, fontWeight = FontWeight.SemiBold)
+                        Text(role.responsibility, color = AMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Divider(color = ABorder)
+                Text("Тестовая задача — её можно изменить", color = AText, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = task,
+                    onValueChange = { task = it.take(16000) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 5,
+                    maxLines = 9,
+                    colors = osFieldColors()
+                )
+                Text(
+                    "Режим: Глубокий анализ · 3 эксперта → взаимная критика → координатор.",
+                    color = AGreenBright,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    "Заполнено слотов провайдеров: $configuredProviderSlots/4. Считается наличие endpoint и model; реальное подключение проверяется отдельно.",
+                    color = AMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                if (configuredProviderSlots < 4) {
+                    Text(
+                        "Для полного состава настройте все четыре слота в разделе Integrations → AI providers.",
+                        color = AAmber,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = task.isNotBlank(), onClick = { onRun(task.trim()) }) {
+                Text("Запустить через Совет ИИ")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
     )
 }
 
