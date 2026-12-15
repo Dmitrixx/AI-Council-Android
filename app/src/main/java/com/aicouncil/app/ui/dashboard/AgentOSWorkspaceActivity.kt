@@ -58,6 +58,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.aicouncil.app.AgentOSAgentScheduler
 import com.aicouncil.app.AgentOSSettingsWriter
+import com.aicouncil.app.AgentOSTeamReadiness
 import com.aicouncil.app.MainActivity
 import com.aicouncil.app.runtime.AgentOSRuntimeRepository
 import org.json.JSONArray
@@ -409,11 +410,14 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     val nodes = remember(revision) { AgentOSWorkspaceStore.getNodes(context) }
     val profiles = remember(revision) { AgentOSWorkspaceStore.getProfiles(context) }
     val providerSettings = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
-    val configuredProviderSlots = remember(revision) {
-        (0..3).count { slot ->
-            !providerSettings.getString("url$slot", "").isNullOrBlank() &&
-                !providerSettings.getString("model$slot", "").isNullOrBlank()
-        }
+    val teamReadiness = remember(revision) {
+        AgentOSTeamReadiness.evaluate(
+            Array(4) { slot -> providerSettings.getString("url$slot", "").orEmpty() },
+            Array(4) { slot -> providerSettings.getString("model$slot", "").orEmpty() },
+            providerSettings.getBoolean("freeOnly", false),
+            BooleanArray(4) { slot -> providerSettings.getBoolean("freeProvider$slot", false) },
+            providerSettings.getBoolean("localOnlyMode", false)
+        )
     }
     val hooks = remember(revision) { AgentOSWorkspaceStore.getIntegrations(context) }
     val runs = remember(revision) { AgentOSWorkspaceStore.getRuns(context) }
@@ -594,12 +598,13 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                     profiles = profiles,
                     default = AgentOSWorkspaceStore.getDefaultAgent(context),
                     teamPresets = AgentOSTeamPresets.all,
-                    configuredProviderSlots = configuredProviderSlots,
+                    readiness = teamReadiness,
                     onEdit = { agentDialog = it },
                     onToggle = { profile, enabled -> AgentOSWorkspaceStore.saveProfile(context, profile.copy(enabled = enabled)); refresh() },
                     onDefault = { AgentOSWorkspaceStore.setDefaultAgent(context, it); refresh() },
                     onMessage = { profile -> messageAgent = profile },
-                    onRunTeam = { selectedTeam = it }
+                    onRunTeam = { selectedTeam = it },
+                    onOpenProviderSettings = { providerSettingsDialog = true }
                 )
                 else -> IntegrationsScreen(
                     context = context,
@@ -677,8 +682,12 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
 
     if (selectedTeam != null) AgentOSTeamRunDialog(
         preset = selectedTeam!!,
-        configuredProviderSlots = configuredProviderSlots,
+        readiness = teamReadiness,
         onDismiss = { selectedTeam = null },
+        onOpenProviderSettings = {
+            selectedTeam = null
+            providerSettingsDialog = true
+        },
         onRun = { task ->
             val preset = selectedTeam
             selectedTeam = null
@@ -1507,12 +1516,13 @@ private fun AgentsScreen(
     profiles: List<AgentOSWorkspaceStore.AgentProfile>,
     default: String,
     teamPresets: List<AgentOSTeamPreset>,
-    configuredProviderSlots: Int,
+    readiness: AgentOSTeamReadiness.Report,
     onEdit: (AgentOSWorkspaceStore.AgentProfile) -> Unit,
     onToggle: (AgentOSWorkspaceStore.AgentProfile, Boolean) -> Unit,
     onDefault: (String) -> Unit,
     onMessage: (AgentOSWorkspaceStore.AgentProfile) -> Unit,
-    onRunTeam: (AgentOSTeamPreset) -> Unit
+    onRunTeam: (AgentOSTeamPreset) -> Unit,
+    onOpenProviderSettings: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         PageHeading(
@@ -1556,6 +1566,24 @@ private fun AgentsScreen(
             "Готовые комбинации",
             "В каждой комбинации три экспертных слота работают независимо, затем обмениваются критикой; четвёртый слот сводит ответы в итог."
         )
+        OsCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (readiness.isReady) "Все четыре слота готовы" else "Требуется настройка провайдеров",
+                        color = if (readiness.isReady) AGreenBright else AAmber,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(readiness.summary, color = AMuted, style = MaterialTheme.typography.bodySmall)
+                }
+                StatusPill(if (readiness.isReady) "READY" else "SETUP")
+            }
+            if (!readiness.isReady) {
+                OutlinedButton(onClick = onOpenProviderSettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("Настроить AI-провайдеры", color = AMint)
+                }
+            }
+        }
         teamPresets.forEach { preset ->
             OsCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1563,7 +1591,7 @@ private fun AgentsScreen(
                         Text(preset.name, color = AText, fontWeight = FontWeight.Bold)
                         Text(preset.description, color = AMuted, style = MaterialTheme.typography.bodySmall)
                     }
-                    StatusPill("TEAM")
+                    StatusPill(if (readiness.isReady) "READY" else "SETUP")
                 }
                 Text(
                     "Глубокий анализ · 3 эксперта + координатор · " +
@@ -1589,9 +1617,15 @@ private fun AgentsScreen(
                         }
                     }
                 }
+                Text(
+                    "До ${preset.maxModelCalls} запросов к моделям · каждый может тарифицироваться",
+                    color = AAmber,
+                    style = MaterialTheme.typography.labelSmall
+                )
                 Button(
                     onClick = { onRunTeam(preset) },
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = readiness.isReady,
                     colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
                 ) {
                     Text("Посмотреть и запустить")
@@ -1971,8 +2005,9 @@ private fun AgentMessageDialog(
 @Composable
 private fun AgentOSTeamRunDialog(
     preset: AgentOSTeamPreset,
-    configuredProviderSlots: Int,
+    readiness: AgentOSTeamReadiness.Report,
     onDismiss: () -> Unit,
+    onOpenProviderSettings: () -> Unit,
     onRun: (String) -> Unit
 ) {
     var task by rememberSaveable(preset.id) { mutableStateOf(preset.sampleTask) }
@@ -2004,8 +2039,13 @@ private fun AgentOSTeamRunDialog(
                     colors = osFieldColors()
                 )
                 Text(
-                    "Режим: Глубокий анализ · 3 эксперта → взаимная критика → координатор.",
+                    "Режим: Глубокий анализ · 3 независимых ответа → до 3 циклических проверок → координатор.",
                     color = AGreenBright,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    "Максимум: ${preset.maxModelCalls} обращений к моделям (3 эксперта + 3 критики + итог). При ошибке отдельные этапы могут быть пропущены. Запросы могут тарифицироваться.",
+                    color = AAmber,
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text(
@@ -2013,27 +2053,40 @@ private fun AgentOSTeamRunDialog(
                     color = AMuted,
                     style = MaterialTheme.typography.labelSmall
                 )
+                Divider(color = ABorder)
                 Text(
-                    "Заполнено слотов провайдеров: $configuredProviderSlots/4. Считается наличие endpoint и model; реальное подключение проверяется отдельно.",
-                    color = AMuted,
-                    style = MaterialTheme.typography.labelSmall
+                    if (readiness.isReady) "Готовность: 4/4 слота · ограничения настроек соблюдены."
+                    else "Запуск заблокирован до устранения ограничений:",
+                    color = if (readiness.isReady) AGreenBright else AAmber,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodySmall
                 )
-                if (configuredProviderSlots < 4) {
+                Text(
+                    readiness.summary,
+                    color = if (readiness.isReady) AMuted else AAmber,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (!readiness.isReady) {
                     Text(
-                        "Для полного состава настройте все четыре слота в разделе Integrations → AI providers.",
-                        color = AAmber,
-                        style = MaterialTheme.typography.bodySmall
+                        "Проверка учитывает URL, модель, режим «Только бесплатные» и «Только локальные ИИ». Отметка бесплатного провайдера берётся из настроек пользователя и не проверяет его тариф.",
+                        color = AMuted,
+                        style = MaterialTheme.typography.labelSmall
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = task.isNotBlank(), onClick = { onRun(task.trim()) }) {
+            TextButton(enabled = task.isNotBlank() && readiness.isReady, onClick = { onRun(task.trim()) }) {
                 Text("Запустить через Совет ИИ")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            Row {
+                if (!readiness.isReady) {
+                    TextButton(onClick = onOpenProviderSettings) { Text("Настроить", color = AMint) }
+                }
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            }
         }
     )
 }

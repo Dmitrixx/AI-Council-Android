@@ -19,6 +19,9 @@ internal data class AgentOSTeamPreset(
     val webSearch: Boolean,
     val mode: Int = 3
  ) {
+    /** Maximum requests in Deep Analysis: 3 independent answers + 3 critiques + synthesis. */
+    val maxModelCalls: Int get() = if (mode == AgentOSTeamPresets.DEEP_ANALYSIS_MODE) 7 else 1
+
     fun buildRoleOverride(providerSlot: Int): String {
         val role = roles.firstOrNull { it.providerSlot == providerSlot }
             ?: throw IllegalArgumentException("Unknown provider slot: $providerSlot")
@@ -40,7 +43,7 @@ internal data class AgentOSTeamPreset(
     fun buildPrompt(userTask: String): String {
         val cleanTask = userTask.trim()
         require(cleanTask.isNotEmpty()) { "Задача команды не может быть пустой" }
-        require(roles.map { it.providerSlot }.toSet() == setOf(1, 2, 3, 4)) {
+        require(roles.size == 4 && roles.map { it.providerSlot }.toSet() == setOf(1, 2, 3, 4)) {
             "Комбинация должна назначать роли всем четырём слотам Совета ИИ"
         }
 

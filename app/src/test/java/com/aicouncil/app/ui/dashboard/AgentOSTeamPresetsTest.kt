@@ -20,6 +20,8 @@ class AgentOSTeamPresetsTest {
             assertEquals(listOf(1, 2, 3, 4), preset.roles.map { it.providerSlot }.sorted())
             assertTrue(preset.roles.all { it.title.isNotBlank() && it.responsibility.isNotBlank() })
             assertEquals(AgentOSTeamPresets.DEEP_ANALYSIS_MODE, preset.mode)
+            assertEquals(7, preset.maxModelCalls)
+            assertEquals(4, preset.roles.size)
         }
     }
 
