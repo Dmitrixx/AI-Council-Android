@@ -33,6 +33,14 @@ public final class AgentLoopEngine {
         boolean confirm(String toolName, String argumentsJson);
     }
 
+    /** Durable completion-token reservation provided by the background runtime. */
+    public interface TokenBudgetController {
+        int reserve(int requestedTokens);
+        void settle(int reservedTokens, int actualCompletionTokens,
+                    boolean usageReported, boolean requestMayHaveBeenProcessed);
+        long remaining();
+    }
+
     public static final class Config {
         public String endpoint = "";
         public String model = "";
@@ -41,6 +49,8 @@ public final class AgentLoopEngine {
         public String systemPrompt = DEFAULT_SYSTEM_PROMPT;
         public int maxSteps = 8;
         public int maxToolResultChars = 8000;
+        /** Maximum completion tokens requested for one model response. */
+        public int maxCompletionTokensPerRequest = 1024;
         /** NaN = не отправлять: часть моделей принимает только значение по умолчанию (HTTP 400). */
         public double temperature = Double.NaN;
         /** Предыдущие реплики диалога: пары {"user"|"assistant", текст}. Некорректные записи пропускаются. */
@@ -92,6 +102,12 @@ public final class AgentLoopEngine {
 
     public Result run(Config cfg, String task, ChatCompletionsClient.Cancellation cancellation,
                       Listener listener, ConfirmationHandler confirmation) {
+        return run(cfg, task, cancellation, listener, confirmation, null);
+    }
+
+    public Result run(Config cfg, String task, ChatCompletionsClient.Cancellation cancellation,
+                      Listener listener, ConfirmationHandler confirmation,
+                      TokenBudgetController tokenBudget) {
         if (cfg == null || task == null || task.trim().isEmpty()) {
             return new Result("", "Пустая задача агента.", false, false, 0);
         }
@@ -111,6 +127,7 @@ public final class AgentLoopEngine {
             return new Result(lastAssistantContent(messages), "", false,
                     hasStepLimitInstruction(messages), finalStepCount(messages, maxSteps));
         }
+        if (tokenBudget != null && tokenBudget.remaining() <= 0L) return budgetExhaustedResult(0);
 
         Set<String> seenCalls = new HashSet<String>();
         seedSeenCalls(messages, seenCalls);
@@ -135,8 +152,8 @@ public final class AgentLoopEngine {
         for (int step = firstStep; step <= maxSteps; step++) {
             if (isCancelled(cancellation)) return new Result("", "", true, false, step - 1);
             if (listener != null) listener.onStep(step, maxSteps);
-            AgentChatClient.Reply reply = client.chat(cfg.endpoint, request(cfg, messages, toolDefs, true),
-                    cfg.model, cfg.apiKey, cfg.sendAuthorization, cancellation);
+            AgentChatClient.Reply reply = callModel(cfg, messages, toolDefs, true, cancellation, tokenBudget);
+            if (isBudgetExhausted(reply)) return budgetExhaustedResult(step - 1);
             if (reply.cancelled) return new Result("", "", true, false, step - 1);
             if (!reply.error.isEmpty() || reply.message == null) {
                 return new Result("", reply.error.isEmpty() ? "Пустой ответ модели." : reply.error, false, false, step);
@@ -164,6 +181,7 @@ public final class AgentLoopEngine {
             if (!persistConversation(listener, messages)) {
                 return new Result("", "Не удалось сохранить вызов инструмента.", false, false, step);
             }
+            if (tokenBudget != null && tokenBudget.remaining() <= 0L) return budgetExhaustedResult(step);
             ToolExecutionResult execution = executeToolCalls(
                     cfg, calls, step, messages, cancellation,
                     listener, confirmation, seenCalls);
@@ -184,8 +202,8 @@ public final class AgentLoopEngine {
                 return new Result("", "Не удалось сохранить итоговый запрос агента.", false, true, maxSteps);
             }
         }
-        AgentChatClient.Reply last = client.chat(cfg.endpoint, request(cfg, messages, toolDefs, false),
-                cfg.model, cfg.apiKey, cfg.sendAuthorization, cancellation);
+        AgentChatClient.Reply last = callModel(cfg, messages, toolDefs, false, cancellation, tokenBudget);
+        if (isBudgetExhausted(last)) return budgetExhaustedResult(maxSteps);
         if (last.cancelled) return new Result("", "", true, true, maxSteps);
         if (!last.error.isEmpty() || last.message == null) {
             return new Result("", last.error.isEmpty() ? "Достигнут лимит шагов агента." : last.error, false, true, maxSteps);
@@ -195,6 +213,48 @@ public final class AgentLoopEngine {
             return new Result("", "Не удалось сохранить финальный ответ агента.", false, true, maxSteps);
         }
         return new Result(last.message.optString("content", ""), "", false, true, maxSteps);
+    }
+
+    private static final String BUDGET_EXHAUSTED_ERROR = "AGENTOS_OUTPUT_TOKEN_BUDGET_EXHAUSTED";
+    private static final String BUDGET_EXHAUSTED_TEXT =
+            "Лимит выходных токенов исчерпан. Промежуточный диалог и результаты инструментов сохранены. " +
+            "Ограничение остановило новые обращения к модели.";
+
+    private static boolean isBudgetExhausted(AgentChatClient.Reply reply) {
+        return reply != null && BUDGET_EXHAUSTED_ERROR.equals(reply.error);
+    }
+
+    private static Result budgetExhaustedResult(int steps) {
+        return new Result(BUDGET_EXHAUSTED_TEXT, "", false, true, steps);
+    }
+
+    private AgentChatClient.Reply callModel(
+            Config cfg, JSONArray messages, JSONArray toolDefs, boolean withTools,
+            ChatCompletionsClient.Cancellation cancellation, TokenBudgetController tokenBudget) {
+        int requested = Math.max(1, Math.min(8192, cfg.maxCompletionTokensPerRequest));
+        int reserved = tokenBudget == null ? requested : tokenBudget.reserve(requested);
+        if (reserved <= 0) return new AgentChatClient.Reply(null, "", BUDGET_EXHAUSTED_ERROR, false);
+
+        JSONObject body;
+        try {
+            body = request(cfg, messages, toolDefs, withTools, reserved);
+        } catch (RuntimeException failure) {
+            if (tokenBudget != null) tokenBudget.settle(reserved, 0, false, false);
+            throw failure;
+        }
+
+        AgentChatClient.Reply reply;
+        try {
+            reply = client.chat(cfg.endpoint, body, cfg.model, cfg.apiKey, cfg.sendAuthorization, cancellation);
+        } catch (RuntimeException failure) {
+            if (tokenBudget != null) tokenBudget.settle(reserved, 0, false, false);
+            throw failure;
+        }
+        if (tokenBudget != null) {
+            tokenBudget.settle(reserved, reply.completionTokens,
+                    reply.usageReported, reply.requestMayHaveBeenProcessed);
+        }
+        return reply;
     }
 
     private static final int MAX_RESTORED_MESSAGES = 512;
@@ -455,11 +515,12 @@ public final class AgentLoopEngine {
      * Тело запроса. temperature и tool_choice не отправляются по умолчанию: при наличии tools
      * значение tool_choice «auto» и так по умолчанию, а строгие серверы отклоняют лишние поля.
      */
-    private JSONObject request(Config cfg, JSONArray messages, JSONArray toolDefs, boolean withTools) {
+    private JSONObject request(Config cfg, JSONArray messages, JSONArray toolDefs, boolean withTools, int maxCompletionTokens) {
         try {
             JSONObject body = new JSONObject();
             body.put("model", cfg.model);
             body.put("messages", messages);
+            body.put("max_tokens", maxCompletionTokens);
             if (!Double.isNaN(cfg.temperature)) body.put("temperature", cfg.temperature);
             if (withTools && toolDefs.length() > 0) body.put("tools", toolDefs);
             return body;

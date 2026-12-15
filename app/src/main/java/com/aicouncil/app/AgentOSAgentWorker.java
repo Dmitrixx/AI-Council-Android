@@ -19,6 +19,7 @@ import androidx.work.WorkerParameters;
 import com.aicouncil.app.runtime.AgentOSRunEntity;
 import com.aicouncil.app.runtime.AgentOSRunStepEntity;
 import com.aicouncil.app.runtime.AgentOSRuntimeRepository;
+import com.aicouncil.app.runtime.AgentOSRunBudgetPolicy;
 import com.aicouncil.app.runtime.RunStateMachine;
 import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
 
@@ -156,13 +157,28 @@ public final class AgentOSAgentWorker extends Worker {
             config.endpoint = endpoint;
             config.model = model;
             config.apiKey = apiKey;
-            config.sendAuthorization = !apiKey.isEmpty();
+            config.sendAuthorization = LocalAiPolicy.shouldSendAuthorization(endpoint, apiKey);
+            config.maxCompletionTokensPerRequest = AgentOSRunBudgetPolicy.DEFAULT_REQUEST_OUTPUT_TOKENS;
             config.maxSteps = Math.max(1, Math.min(12, run.maxSteps));
             config.conversationJson = run.conversationJson;
             if (profile != null) {
                 AgentOSAgentProfileConfig.apply(config, profile.getSystemPrompt(),
                         (double) profile.getTemperature());
             }
+
+            AgentLoopEngine.TokenBudgetController tokenBudget = new AgentLoopEngine.TokenBudgetController() {
+                @Override public int reserve(int requestedTokens) {
+                    return runtime.reserveOutputTokens(run.id, requestedTokens);
+                }
+                @Override public void settle(int reservedTokens, int actualCompletionTokens,
+                                             boolean usageReported, boolean requestMayHaveBeenProcessed) {
+                    runtime.settleOutputTokens(run.id, reservedTokens, actualCompletionTokens,
+                            usageReported, requestMayHaveBeenProcessed);
+                }
+                @Override public long remaining() {
+                    return runtime.remainingOutputTokens(run.id);
+                }
+            };
 
             AgentLoopEngine.Result result = engine.run(
                     config,
@@ -195,7 +211,8 @@ public final class AgentOSAgentWorker extends Worker {
                             runtime.saveConversationSnapshot(run.id, conversationJson);
                         }
                     },
-                    (toolName, argumentsJson) -> false
+                    (toolName, argumentsJson) -> false,
+                    tokenBudget
             );
 
             if (isStopped() || result.cancelled) {
