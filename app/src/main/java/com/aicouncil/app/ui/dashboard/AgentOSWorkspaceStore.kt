@@ -104,7 +104,7 @@ object AgentOSWorkspaceStore {
         } catch (_: Exception) { emptyList() }
     }
 
-    @JvmStatic fun addTask(
+    @JvmStatic @Synchronized fun addTask(
         context: Context, title: String, prompt: String, agentId: String = "general",
         priority: String = "Normal", mode: Int = 3
     ): String {
@@ -121,10 +121,10 @@ object AgentOSWorkspaceStore {
     }
 
     @JvmStatic fun getTask(context: Context, taskId: String): TaskItem? = getTasks(context).firstOrNull { it.id == taskId }
-    @JvmStatic fun setTaskStatus(context: Context, taskId: String, status: String) {
+    @JvmStatic @Synchronized fun setTaskStatus(context: Context, taskId: String, status: String) {
         updateTask(context, taskId) { it.copy(status = status, updatedAt = System.currentTimeMillis()) }
     }
-    @JvmStatic fun updateTaskResult(context: Context, taskId: String, status: String, result: String) {
+    @JvmStatic @Synchronized fun updateTaskResult(context: Context, taskId: String, status: String, result: String) {
         val allowed = status in listOf("Queued", "Running", "Paused", "Completed", "Failed")
         require(allowed) { "Unsupported task status" }
         updateTask(context, taskId) {
@@ -132,14 +132,14 @@ object AgentOSWorkspaceStore {
         }
     }
 
-    @JvmStatic fun deleteTask(context: Context, taskId: String) {
+    @JvmStatic @Synchronized fun deleteTask(context: Context, taskId: String) {
         saveTasks(context, getTasks(context).filterNot { it.id == taskId })
         appendConsole(context, "INFO", "Task $taskId removed")
     }
-    @JvmStatic fun updateTask(context: Context, taskId: String, transform: (TaskItem) -> TaskItem) {
+    @JvmStatic @Synchronized fun updateTask(context: Context, taskId: String, transform: (TaskItem) -> TaskItem) {
         saveTasks(context, getTasks(context).map { if (it.id == taskId) transform(it) else it })
     }
-    private fun saveTasks(context: Context, items: List<TaskItem>) {
+    @Synchronized private fun saveTasks(context: Context, items: List<TaskItem>) {
         val a = JSONArray()
         items.take(MAX_TASKS).forEach { t -> a.put(JSONObject().apply {
             put("id", t.id); put("title", t.title); put("prompt", t.prompt); put("agentId", t.agentId)
@@ -293,7 +293,7 @@ object AgentOSWorkspaceStore {
             }.sortedByDescending { it.startedAt }
         } catch (_: Exception) { emptyList() }
     }
-    private fun saveRuns(context: Context, items: List<RunRecord>) {
+    @Synchronized private fun saveRuns(context: Context, items: List<RunRecord>) {
         val a = JSONArray()
         items.take(MAX_RUNS).forEach { r -> a.put(JSONObject().apply {
             put("id", r.id); put("taskId", r.taskId); put("task", r.task); put("route", r.route)
@@ -304,18 +304,18 @@ object AgentOSWorkspaceStore {
         notifyChanged()
     }
 
-    @JvmStatic fun beginCouncilRun(context: Context, taskId: String, task: String) {
+    @JvmStatic @Synchronized fun beginCouncilRun(context: Context, taskId: String, task: String) {
         beginRun(context, taskId, task, "council")
         saveNodes(context, getNodes(context).map { it.copy(status = when {
             !it.enabled -> "Skipped"; it.stage == "Trigger" -> "Running"; else -> "Waiting"
         }) })
         appendConsole(context, "INFO", "Council pipeline started for task $taskId")
     }
-    @JvmStatic fun beginAgentRun(context: Context, taskId: String, task: String, profileName: String) {
+    @JvmStatic @Synchronized fun beginAgentRun(context: Context, taskId: String, task: String, profileName: String) {
         beginRun(context, taskId, task, "agent")
         appendConsole(context, "INFO", "Agent '$profileName' started for task $taskId")
     }
-    private fun beginRun(context: Context, taskId: String, task: String, route: String) {
+    @Synchronized private fun beginRun(context: Context, taskId: String, task: String, route: String) {
         val now = System.currentTimeMillis()
         val id = newId("run")
         prefs(context).edit().putString(ACTIVE_TASK_ID, taskId).putString(ACTIVE_RUN_ID, id)
@@ -362,10 +362,10 @@ object AgentOSWorkspaceStore {
     @JvmStatic fun onAgentEvent(context: Context, level: String, message: String) {
         if (activeRunRoute(context) == "agent") appendConsole(context, level, message)
     }
-    @JvmStatic fun finishCouncilRun(context: Context, task: String, result: String, failed: Boolean, interrupted: Boolean) {
+    @JvmStatic @Synchronized fun finishCouncilRun(context: Context, task: String, result: String, failed: Boolean, interrupted: Boolean) {
         finishRun(context, task, result, failed, interrupted, "council")
     }
-    @JvmStatic fun finishAgentRun(
+    @JvmStatic @Synchronized fun finishAgentRun(
         context: Context, taskId: String, task: String, result: String, error: String, interrupted: Boolean
     ) {
         val finalStatus = when {
@@ -400,7 +400,7 @@ object AgentOSWorkspaceStore {
         }
     }
 
-    @JvmStatic fun pauseAgentRun(context: Context, taskId: String, reason: String) {
+    @JvmStatic @Synchronized fun pauseAgentRun(context: Context, taskId: String, reason: String) {
         val p = prefs(context)
         val activeTaskId = p.getString(ACTIVE_TASK_ID, "").orEmpty()
         val activeRoute = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
@@ -426,12 +426,12 @@ object AgentOSWorkspaceStore {
      * AgentOS is resumed only after the execution screen has left the foreground, so an
      * active persisted run at this point can no longer be assumed to be running.
      */
-    @JvmStatic fun recoverInterruptedCouncilRun(context: Context): Boolean {
+    @JvmStatic @Synchronized fun recoverInterruptedCouncilRun(context: Context): Boolean {
         if (activeRunRoute(context) != "council") return false
         return recoverInterruptedRun(context)
     }
 
-    @JvmStatic fun recoverInterruptedRun(context: Context): Boolean {
+    @JvmStatic @Synchronized fun recoverInterruptedRun(context: Context): Boolean {
         val p = prefs(context)
         val route = p.getString(ACTIVE_RUN_ROUTE, "").orEmpty()
         if (route != "council" && route != "agent") return false
@@ -444,7 +444,7 @@ object AgentOSWorkspaceStore {
         return true
     }
 
-    private fun finishRun(context: Context, task: String, result: String, failed: Boolean, interrupted: Boolean, route: String) {
+    @Synchronized private fun finishRun(context: Context, task: String, result: String, failed: Boolean, interrupted: Boolean, route: String) {
         val p = prefs(context)
         if (p.getString(ACTIVE_RUN_ROUTE, "") != route) return
         val taskId = p.getString(ACTIVE_TASK_ID, "") ?: ""
