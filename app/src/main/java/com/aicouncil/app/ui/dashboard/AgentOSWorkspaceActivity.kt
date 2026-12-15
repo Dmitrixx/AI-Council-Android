@@ -206,9 +206,27 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
                     runOnUiThread {
                         if (isFinishing || isDestroyed) {
                             if (!runId.isNullOrBlank()) {
-                                AgentOSRuntimeRepository.interruptRunAsync(
-                                    applicationContext, runId, "Execution screen was not opened"
-                                )
+                                if (backgroundAgent) {
+                                    AgentOSWorkspaceStore.queueAgentRun(applicationContext, taskId)
+                                    if (!AgentOSAgentScheduler.enqueue(applicationContext, runId)) {
+                                        val reason = "WorkManager не смог принять фоновую задачу после закрытия экрана"
+                                        AgentOSRuntimeRepository.finishRunAsync(
+                                            applicationContext,
+                                            runId,
+                                            com.aicouncil.app.runtime.RunStateMachine.Status.FAILED,
+                                            "",
+                                            reason
+                                        )
+                                        AgentOSWorkspaceStore.finishAgentRun(
+                                            applicationContext, taskId, task, "", reason, false
+                                        )
+                                        AgentOSWorkspaceStore.addNotice(applicationContext, "Агент не запущен", reason)
+                                    }
+                                } else {
+                                    AgentOSRuntimeRepository.interruptRunAsync(
+                                        applicationContext, runId, "Execution screen was not opened"
+                                    )
+                                }
                             }
                             return@runOnUiThread
                         }
@@ -2331,7 +2349,7 @@ private fun ProviderSettingsDialog(context: Context, onDismiss: () -> Unit, onSa
 @Composable
 private fun AgentConnectionSettingsDialog(context: Context, onDismiss: () -> Unit, onSaved: () -> Unit) {
     val prefs = remember { context.getSharedPreferences("agent_prefs", Context.MODE_PRIVATE) }
-    var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "").orEmpty()) }
+    var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "https://api.openai.com/v1").orEmpty()) }
     var model by remember { mutableStateOf(prefs.getString("model", "").orEmpty()) }
     var apiKey by remember { mutableStateOf("") }
     var hasApiKey by remember { mutableStateOf(!prefs.getString("s_api", "").isNullOrEmpty()) }
