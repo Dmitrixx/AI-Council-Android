@@ -265,17 +265,20 @@ public final class AgentOSAgentWorker extends Worker {
     private void pauseRun(Context context, AgentOSRuntimeRepository runtime,
                           String runId, String taskId, String reason) {
         if (runId == null || runId.isEmpty()) return;
+        boolean paused = false;
         try {
             AgentOSRunEntity current = runtime.getRun(runId);
             if (current != null) {
                 RunStateMachine.Status status = parseStatus(current.status);
-                if (RunStateMachine.canTransition(status, RunStateMachine.Status.PAUSED)) {
+                paused = status == RunStateMachine.Status.PAUSED;
+                if (!paused && RunStateMachine.canTransition(status, RunStateMachine.Status.PAUSED)) {
                     runtime.transitionRun(runId, RunStateMachine.Status.PAUSED);
                     runtime.recordEvent(runId, "", "BACKGROUND_WORK_PAUSED", payload("reason", reason));
+                    paused = true;
                 }
             }
         } catch (Exception ignored) { }
-        AgentOSWorkspaceStore.pauseAgentRun(context, taskId, reason);
+        if (paused) AgentOSWorkspaceStore.pauseAgentRun(context, taskId, reason);
     }
 
     private static RuntimeProvider resolveProvider(Context context, String providerId) {
