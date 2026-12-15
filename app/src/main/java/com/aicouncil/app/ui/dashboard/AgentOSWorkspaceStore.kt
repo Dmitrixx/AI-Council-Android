@@ -379,7 +379,7 @@ object AgentOSWorkspaceStore {
             // active pointer. WorkManager may finish several different tasks concurrently.
             saveRuns(context, getRuns(context).map { item ->
                 if (item.taskId == taskId && item.route == "agent"
-                        && item.status in setOf("Running", "Paused")) {
+                        && item.status in setOf("Queued", "Running", "Paused")) {
                     item.copy(status = finalStatus, finishedAt = now,
                         resultPreview = (if (error.isNotBlank()) error else result).take(1000))
                 } else item
@@ -405,7 +405,8 @@ object AgentOSWorkspaceStore {
         if (taskId.isBlank()) return
         val now = System.currentTimeMillis()
         saveRuns(context, getRuns(context).map { item ->
-            if (item.taskId == taskId && item.route == "agent" && item.status == "Paused") {
+            if (item.taskId == taskId && item.route == "agent"
+                    && item.status in setOf("Running", "Paused")) {
                 item.copy(status = "Queued", finishedAt = 0L, resultPreview = "")
             } else item
         })
@@ -415,7 +416,8 @@ object AgentOSWorkspaceStore {
     @JvmStatic @Synchronized fun resumeAgentRun(context: Context, taskId: String) {
         if (taskId.isNotBlank()) {
             saveRuns(context, getRuns(context).map { item ->
-                if (item.taskId == taskId && item.route == "agent" && item.status == "Paused") {
+                if (item.taskId == taskId && item.route == "agent"
+                    && item.status in setOf("Queued", "Paused")) {
                     item.copy(status = "Running", finishedAt = 0L, resultPreview = "")
                 } else item
             })
@@ -430,7 +432,8 @@ object AgentOSWorkspaceStore {
         val now = System.currentTimeMillis()
         if (taskId.isNotBlank()) {
             saveRuns(context, getRuns(context).map { item ->
-                if (item.taskId == taskId && item.route == "agent" && item.status == "Running") {
+                if (item.taskId == taskId && item.route == "agent"
+                        && item.status in setOf("Queued", "Running")) {
                     item.copy(status = "Paused", finishedAt = now, resultPreview = reason.take(1000))
                 } else item
             })
