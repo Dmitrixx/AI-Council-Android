@@ -86,6 +86,31 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
         });
     }
 
+    /** Persists a pause when WorkManager stops a running or queued background task. */
+    public static boolean pauseRunAsync(Context context, String runId, String reason) {
+        if (context == null || clean(runId).isEmpty()) return false;
+        final Context app = context.getApplicationContext();
+        final String id = runId.trim();
+        final String message = clean(reason);
+        return AgentOSRuntimeExecutor.submit(() -> {
+            try {
+                AgentOSRuntimeRepository repository = new AgentOSRuntimeRepository(app);
+                AgentOSRunEntity current = repository.getRun(id);
+                if (current == null) return;
+                RunStateMachine.Status status = parseStatus(current.status);
+                if (status != RunStateMachine.Status.PAUSED
+                        && RunStateMachine.canTransition(status, RunStateMachine.Status.PAUSED)) {
+                    repository.transitionRun(id, RunStateMachine.Status.PAUSED);
+                    repository.recordEvent(id, "", "BACKGROUND_WORK_PAUSED",
+                            jsonPayload("reason", message));
+                }
+                AgentOSWorkspaceStore.pauseAgentRun(app, current.taskId, message);
+            } catch (Exception failure) {
+                android.util.Log.e("AgentOSRuntime", "Unable to persist paused run state", failure);
+            }
+        });
+    }
+
     /** Marks an Activity-owned execution interrupted when its screen is destroyed. */
     public static boolean interruptRunAsync(Context context, String runId, String reason) {
         return finishRunAsync(context, runId, RunStateMachine.Status.INTERRUPTED, "", reason);
