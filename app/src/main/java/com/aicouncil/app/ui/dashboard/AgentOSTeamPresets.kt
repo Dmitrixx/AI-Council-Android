@@ -18,7 +18,25 @@ internal data class AgentOSTeamPreset(
     val sampleTask: String,
     val webSearch: Boolean,
     val mode: Int = 3
-) {
+ ) {
+    fun buildRoleOverride(providerSlot: Int): String {
+        val role = roles.firstOrNull { it.providerSlot == providerSlot }
+            ?: throw IllegalArgumentException("Unknown provider slot: $providerSlot")
+        return buildString {
+            appendLine("ВРЕМЕННАЯ РОЛЬ ДЛЯ ЭТОГО ЗАПУСКА AGENTOS")
+            appendLine("Слот: ИИ №$providerSlot")
+            appendLine("Название роли: ${role.title}")
+            appendLine("Обязанности: ${role.responsibility}")
+            if (providerSlot == 4) {
+                appendLine("Ты координатор: дождись и сопоставь результаты трёх экспертных слотов, не выдавай их работу за собственную проверку.")
+                appendLine("Отдели согласованные факты от разногласий и явно перечисли нерешённые вопросы.")
+            } else {
+                appendLine("Работай независимо в рамках своей специализации и не имитируй ответы других слотов.")
+                appendLine("Подготовь конкретные выводы, основания, ограничения и вопросы для перекрёстной проверки.")
+            }
+        }.trim()
+    }
+
     fun buildPrompt(userTask: String): String {
         val cleanTask = userTask.trim()
         require(cleanTask.isNotEmpty()) { "Задача команды не может быть пустой" }
