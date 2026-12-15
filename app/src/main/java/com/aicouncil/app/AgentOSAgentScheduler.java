@@ -124,9 +124,13 @@ public final class AgentOSAgentScheduler {
                 candidate = run;
                 break;
             }
-            if (candidate != null && enqueue(app, candidate.id)) {
+            if (candidate == null) {
+                // Queue-only task: it was paused before a durable Worker Run existed.
+                AgentOSWorkspaceStore.setTaskStatus(app, id, "Queued");
+                return;
+            }
+            if (enqueue(app, candidate.id)) {
                 AgentOSWorkspaceStore.queueAgentRun(app, id);
-                repository.recordEvent(candidate.id, "", "BACKGROUND_WORK_RESUMED",
                 repository.recordEvent(candidate.id, "", "BACKGROUND_WORK_RESUMED",
                         jsonField("source", "AgentOS Tasks"));
             }
