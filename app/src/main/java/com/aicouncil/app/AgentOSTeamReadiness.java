@@ -43,7 +43,7 @@ public final class AgentOSTeamReadiness {
         }
 
         public String getSummary() {
-            if (isReady()) return "4/4 провайдера настроены; ограничения бесплатного и локального режимов соблюдены.";
+            if (isReady()) return "4/4 URL и моделей заполнены; ограничения бесплатного и локального режимов соблюдены.";
             List<String> reasons = new ArrayList<>();
             if (!missingSlots.isEmpty()) reasons.add("Не настроены: " + format(missingSlots));
             if (!invalidSlots.isEmpty()) reasons.add("Недопустимые URL: " + format(invalidSlots));
