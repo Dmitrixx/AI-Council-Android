@@ -104,7 +104,7 @@ public final class AgentOSAgentWorker extends Worker {
                 return Result.failure();
             }
 
-            AgentOSWorkspaceStore.setTaskStatus(context, run.taskId, "Running");
+            AgentOSWorkspaceStore.resumeAgentRun(context, run.taskId);
             runtime.recordEvent(run.id, "", "BACKGROUND_WORK_STARTED",
                     payload("workerId", getId().toString()));
 
