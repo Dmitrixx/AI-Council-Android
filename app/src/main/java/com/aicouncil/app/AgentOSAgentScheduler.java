@@ -10,6 +10,8 @@ import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkManager;
 import androidx.work.Data;
 
+import org.json.JSONObject;
+
 import com.aicouncil.app.runtime.AgentOSRunEntity;
 import com.aicouncil.app.runtime.AgentOSRuntimeExecutor;
 import com.aicouncil.app.runtime.AgentOSRuntimeRepository;
@@ -88,7 +90,8 @@ public final class AgentOSAgentScheduler {
                 WorkManager.getInstance(app).cancelUniqueWork(UNIQUE_PREFIX + latestBackgroundRun.id);
                 repository.transitionRun(latestBackgroundRun.id, RunStateMachine.Status.PAUSED);
                 repository.recordEvent(latestBackgroundRun.id, "", "BACKGROUND_WORK_PAUSED",
-                        "{\\"reason\\":\\"Paused from AgentOS Tasks\\"}");
+                repository.recordEvent(latestBackgroundRun.id, "", "BACKGROUND_WORK_PAUSED",
+                        jsonField("reason", "Paused from AgentOS Tasks"));
                 AgentOSWorkspaceStore.pauseAgentRun(app, id, "Paused from AgentOS Tasks");
                 return;
             }
@@ -124,9 +127,20 @@ public final class AgentOSAgentScheduler {
             if (candidate != null && enqueue(app, candidate.id)) {
                 AgentOSWorkspaceStore.queueAgentRun(app, id);
                 repository.recordEvent(candidate.id, "", "BACKGROUND_WORK_RESUMED",
-                        "{\\"source\\":\\"AgentOS Tasks\\"}");
+                repository.recordEvent(candidate.id, "", "BACKGROUND_WORK_RESUMED",
+                        jsonField("source", "AgentOS Tasks"));
             }
         });
+    }
+
+    private static String jsonField(String key, String value) {
+        JSONObject json = new JSONObject();
+        try {
+            json.put(key, value);
+            return json.toString();
+        } catch (Exception ignored) {
+            return "{}";
+        }
     }
 
     public static void cancel(Context context, String runId) {
