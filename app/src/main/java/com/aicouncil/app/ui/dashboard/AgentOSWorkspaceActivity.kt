@@ -1570,7 +1570,7 @@ private fun AgentsScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (readiness.isReady) "Все четыре слота готовы" else "Требуется настройка провайдеров",
+                        if (readiness.isReady) "Конфигурация подходит для запуска" else "Требуется настройка провайдеров",
                         color = if (readiness.isReady) AGreenBright else AAmber,
                         fontWeight = FontWeight.Bold
                     )
@@ -2055,7 +2055,7 @@ private fun AgentOSTeamRunDialog(
                 )
                 Divider(color = ABorder)
                 Text(
-                    if (readiness.isReady) "Готовность: 4/4 слота · ограничения настроек соблюдены."
+                    if (readiness.isReady) "Конфигурация: 4/4 URL и моделей · статические ограничения соблюдены."
                     else "Запуск заблокирован до устранения ограничений:",
                     color = if (readiness.isReady) AGreenBright else AAmber,
                     fontWeight = FontWeight.SemiBold,
@@ -2066,10 +2066,20 @@ private fun AgentOSTeamRunDialog(
                     color = if (readiness.isReady) AMuted else AAmber,
                     style = MaterialTheme.typography.bodySmall
                 )
-                if (!readiness.isReady) {
+                Text(
+                    "Это проверка настроек, а не сетевой тест: доступность endpoint и правильность API-ключа проверяются отдельно кнопкой проверки провайдера.",
+                    color = AMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Text(
+                    "Отметка «бесплатный» берётся из настроек пользователя и не подтверждает тариф или отсутствие оплаты.",
+                    color = AMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                if (preset.webSearch) {
                     Text(
-                        "Проверка учитывает URL, модель, режим «Только бесплатные» и «Только локальные ИИ». Отметка бесплатного провайдера берётся из настроек пользователя и не проверяет его тариф.",
-                        color = AMuted,
+                        "Для этой комбинации дополнительно включён веб-поиск; у поискового провайдера могут быть отдельные лимиты и расходы.",
+                        color = AAmber,
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
