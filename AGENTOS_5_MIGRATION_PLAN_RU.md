@@ -8,13 +8,17 @@
 ## Текущее состояние реализации
 
 По состоянию на текущую ветку:
-- Этап 1 (AgentOS-only shell): код переключения LAUNCHER на AgentOS Workspace и старт на Home добавлен. Старый ComposeDashboard закрыт от внешнего запуска, но не удалён.
-- Этап 2 (Provider Catalog): добавлен read-only каталог существующих четырёх слотов и совместимое чтение двух форматов секретов. Автоматическое преобразование/очистка исходных настроек ещё не выполняется.
-- Этап 3 (durable Runtime): добавлены RunStateMachine и отдельная Room-схема Run/RunStep/RuntimeEvent с транзакционными переходами и idempotency. Эти классы пока не подключены к UI Task Queue, реальному AgentLoopEngine и WorkManager.
-- Instrumentation tests для launcher и Room Runtime добавлены; их выполнение на Android-эмуляторе или реальном устройстве — отдельный quality gate.
-- Остальные этапы (WorkManager recovery, реальное выполнение инструментов через Runtime, субагенты, исполняемые Workflow, Memory/RAG, A2A) остаются будущей работой.
+- **Этап 1 — AgentOS-only shell:** AgentOS Workspace является единственным Android LAUNCHER и открывается на Home. Старый ComposeDashboard оставлен внутренним экраном совместимости.
+- **Этап 2 — Provider Catalog:** read-only каталог использует четыре существующих provider slots и умеет читать оба старых формата AES-GCM. Исходные SharedPreferences и Keystore-данные пока не переписываются и не удаляются.
+- **Этап 3 — durable Runtime:** добавлены RunStateMachine и отдельная Room-БД `agentos_runtime_v1.db` с Run, RunStep, RuntimeEvent, checkpoints и per-step idempotency keys. Создание, переходы и финальный результат запуска сохраняются транзакционно.
+- **Фоновый одиночный Agent:** запуск из AgentOS Tasks передаётся в WorkManager 2.11.2, ограничивается наличием сети, показывает foreground-уведомление и поддерживает паузу/возобновление из Tasks. Закрытие Activity не является командой остановки Worker.
+- **Фоновые инструменты ограничены allow-list:** calculator, web_search и read_url. MCP, webhook, запись файлов и другие действия с побочными эффектами не исполняются в фоне до появления полноценного Approval Inbox.
+- **Совместимость Council:** многоэкспертный AI Council пока запускается через прежний foreground-путь MainActivity/CouncilExecutionEngine. Его Run дополнительно отражается в новом Room Runtime; сам Council ещё не перенесён в WorkManager.
+- **Очередь и история:** пользовательские Task/legacy RunRecord пока остаются в AgentOSWorkspaceStore (SharedPreferences). Новый Room Runtime является долговременным журналом выполнения и синхронизируется с этой очередью; полная миграция Task Queue в Room ещё впереди.
+- **CI:** выполняются JVM-тесты, статические и архитектурные проверки, desktop smoke tests и подписанная Release-сборка. Workflow также компилирует Android instrumentation test sources без сборки installable Debug APK; запуск этих тестов на эмуляторе/устройстве пока не включён.
+- **Будущие этапы:** настоящая делегация нескольким независимым агентам, исполняемый DAG Workflow Engine, Approval Inbox, фоновые MCP/API-действия, Memory/RAG и A2A ещё не считаются реализованными.
 
-Это описание отражает фактическое состояние кода, а не обещание завершённых функций.
+Этот статус описывает фактическую область реализации и явно отделяет работающие компоненты от оставшихся этапов.
 
 ## Правила миграции
 
