@@ -90,7 +90,6 @@ public final class AgentOSAgentScheduler {
                 WorkManager.getInstance(app).cancelUniqueWork(UNIQUE_PREFIX + latestBackgroundRun.id);
                 repository.transitionRun(latestBackgroundRun.id, RunStateMachine.Status.PAUSED);
                 repository.recordEvent(latestBackgroundRun.id, "", "BACKGROUND_WORK_PAUSED",
-                repository.recordEvent(latestBackgroundRun.id, "", "BACKGROUND_WORK_PAUSED",
                         jsonField("reason", "Paused from AgentOS Tasks"));
                 AgentOSWorkspaceStore.pauseAgentRun(app, id, "Paused from AgentOS Tasks");
                 return;
