@@ -378,7 +378,8 @@ object AgentOSWorkspaceStore {
             // Update the matching legacy run record by task identity, not the single global
             // active pointer. WorkManager may finish several different tasks concurrently.
             saveRuns(context, getRuns(context).map { item ->
-                if (item.taskId == taskId && item.route == "agent" && item.status == "Running") {
+                if (item.taskId == taskId && item.route == "agent"
+                        && item.status in setOf("Running", "Paused")) {
                     item.copy(status = finalStatus, finishedAt = now,
                         resultPreview = (if (error.isNotBlank()) error else result).take(1000))
                 } else item
@@ -397,6 +398,17 @@ object AgentOSWorkspaceStore {
                 error.isNotBlank() -> item.copy(status = "Failed", result = error.take(12000), updatedAt = now)
                 else -> item.copy(status = "Completed", result = result.take(12000), updatedAt = now)
             }
+        }
+    }
+
+    @JvmStatic @Synchronized fun resumeAgentRun(context: Context, taskId: String) {
+        if (taskId.isNotBlank()) {
+            saveRuns(context, getRuns(context).map { item ->
+                if (item.taskId == taskId && item.route == "agent" && item.status == "Paused") {
+                    item.copy(status = "Running", finishedAt = 0L, resultPreview = "")
+                } else item
+            })
+            setTaskStatus(context, taskId, "Running")
         }
     }
 
