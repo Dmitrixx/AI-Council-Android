@@ -6,9 +6,9 @@ import static org.junit.Assert.*;
 
 public class ProviderConfigRepositoryTest {
     @Test
-    public void endpointMatchingIgnoresTrailingSlashAndCase() {
+    public void endpointMatchingIgnoresSchemeHostCaseAndTrailingSlash() {
         assertTrue(ProviderConfigRepository.endpointsMatch(
-                "https://api.example.com/v1/", "HTTPS://API.EXAMPLE.COM/V1"));
+                "https://api.example.com/v1/", "HTTPS://API.EXAMPLE.COM/v1"));
     }
 
     @Test
