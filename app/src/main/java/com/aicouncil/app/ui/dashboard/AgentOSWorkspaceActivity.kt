@@ -492,7 +492,15 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                     onEdit = { editingTask = it },
                     onCouncil = { activity.runCouncil(it.prompt, it.mode, it.id) },
                     onAgent = { activity.runAgent(it.prompt, it.agentId, it.id) },
-                    onStatus = { item, state -> AgentOSWorkspaceStore.setTaskStatus(context, item.id, state); refresh() },
+                    onStatus = { item, state ->
+                        when {
+                            state == "Paused" -> AgentOSAgentScheduler.pauseTask(context, item.id)
+                            state == "Queued" && item.status == "Paused" ->
+                                AgentOSAgentScheduler.resumeTask(context, item.id)
+                        }
+                        AgentOSWorkspaceStore.setTaskStatus(context, item.id, state)
+                        refresh()
+                    },
                     onDelete = { item -> AgentOSWorkspaceStore.deleteTask(context, item.id); refresh() }
                 )
                 2 -> PipelineScreen(
