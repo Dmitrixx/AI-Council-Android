@@ -17,14 +17,16 @@ public final class AgentOSTeamReadiness {
         private final List<Integer> invalidSlots;
         private final List<Integer> nonLocalSlots;
         private final List<Integer> notFreeSlots;
+        private final boolean localOnlyEnabled;
 
         private Report(int configuredCount, List<Integer> missingSlots, List<Integer> invalidSlots,
-                       List<Integer> nonLocalSlots, List<Integer> notFreeSlots) {
+                       List<Integer> nonLocalSlots, List<Integer> notFreeSlots, boolean localOnlyEnabled) {
             this.configuredCount = configuredCount;
             this.missingSlots = immutable(missingSlots);
             this.invalidSlots = immutable(invalidSlots);
             this.nonLocalSlots = immutable(nonLocalSlots);
             this.notFreeSlots = immutable(notFreeSlots);
+            this.localOnlyEnabled = localOnlyEnabled;
         }
 
         private static List<Integer> immutable(List<Integer> values) {
@@ -36,6 +38,7 @@ public final class AgentOSTeamReadiness {
         public List<Integer> getInvalidSlots() { return invalidSlots; }
         public List<Integer> getNonLocalSlots() { return nonLocalSlots; }
         public List<Integer> getNotFreeSlots() { return notFreeSlots; }
+        public boolean isLocalOnlyEnabled() { return localOnlyEnabled; }
 
         public boolean isReady() {
             return missingSlots.isEmpty() && invalidSlots.isEmpty()
@@ -85,7 +88,7 @@ public final class AgentOSTeamReadiness {
             if (freeOnly && !booleanAt(freeProviders, slot)) notFree.add(slot);
             if (localOnly && !EndpointPolicy.isLocalEndpoint(endpoint)) nonLocal.add(slot);
         }
-        return new Report(configuredCount, missing, invalid, nonLocal, notFree);
+        return new Report(configuredCount, missing, invalid, nonLocal, notFree, localOnly);
     }
 
     private static String valueAt(String[] values, int index) {
