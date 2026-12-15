@@ -24,9 +24,6 @@ import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
 
 import org.json.JSONObject;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -42,7 +39,7 @@ public final class AgentOSAgentWorker extends Worker {
     public static final String INPUT_RUN_ID = "agentos_run_id";
     private static final String TAG = "AgentOSAgentWorker";
     private static final String CHANNEL_ID = "agentos_agent_work";
-    private static final int NOTIFICATION_ID = 5301;
+    private static final int NOTIFICATION_ID_BASE = 5301;
 
     private volatile AgentLoopEngine activeEngine;
     private volatile WebSearchService activeSearch;
@@ -216,6 +213,12 @@ public final class AgentOSAgentWorker extends Worker {
             completedNormally = true;
             return Result.retry();
         } catch (Exception failure) {
+            if (isStopped() || Thread.currentThread().isInterrupted()) {
+                pauseRun(context, runtime, activeRunId, activeTaskId,
+                        "WorkManager stopped the background agent");
+                completedNormally = true;
+                return Result.retry();
+            }
             Log.e(TAG, "Background agent run failed: " + failure.getClass().getSimpleName());
             AgentOSRunEntity run = runtime.getRun(activeRunId);
             if (run != null) return failRun(context, runtime, run,
@@ -237,8 +240,10 @@ public final class AgentOSAgentWorker extends Worker {
         if (search != null) search.cancelAll();
         WebPageFetchClient fetcher = activeFetcher;
         if (fetcher != null) fetcher.cancelAll();
-        // doWork() persists PAUSED on the worker thread when cancellation is observed.
-        // Avoid a second asynchronous transition that could race a rescheduled retry.
+        if (!completedNormally && activeRunId != null && !activeRunId.isEmpty()) {
+            AgentOSRuntimeRepository.pauseRunAsync(
+                    getApplicationContext(), activeRunId, "WorkManager stopped the background agent");
+        }
         super.onStopped();
     }
 
@@ -327,6 +332,7 @@ public final class AgentOSAgentWorker extends Worker {
             manager.createNotificationChannel(channel);
         }
 
+        final int notificationId = NOTIFICATION_ID_BASE + (getId().hashCode() & 0x3fffffff);
         Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                 .setContentTitle("AgentOS")
@@ -339,10 +345,10 @@ public final class AgentOSAgentWorker extends Worker {
                 .build();
 
         if (Build.VERSION.SDK_INT >= 29) {
-            return new ForegroundInfo(NOTIFICATION_ID, notification,
+            return new ForegroundInfo(notificationId, notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         }
-        return new ForegroundInfo(NOTIFICATION_ID, notification);
+        return new ForegroundInfo(notificationId, notification);
     }
 
     private static String payload(String... pairs) {
@@ -375,7 +381,8 @@ public final class AgentOSAgentWorker extends Worker {
         @Override
         public String execute(JSONObject arguments, ChatCompletionsClient.Cancellation cancellation) throws Exception {
             AgentOSBackgroundToolPolicy.requireAllowed(delegate.name(), delegate.requiresConfirmation());
-            String key = idempotencyKey(delegate.name(), arguments == null ? "{}" : arguments.toString());
+            String key = AgentOSIdempotencyKey.create(
+                    delegate.name(), currentStep[0], arguments == null ? "{}" : arguments.toString());
             AgentOSRunStepEntity checkpoint = repository.beginStep(
                     runId, currentStep[0], "READ_ONLY_TOOL", delegate.name(), key,
                     arguments == null ? "{}" : arguments.toString());
@@ -396,13 +403,6 @@ public final class AgentOSAgentWorker extends Worker {
             }
         }
 
-        private static String idempotencyKey(String tool, String arguments) throws Exception {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest((tool + "\n" + arguments).getBytes(StandardCharsets.UTF_8));
-            StringBuilder value = new StringBuilder(tool).append('-');
-            for (int i = 0; i < 12; i++) value.append(String.format(Locale.ROOT, "%02x", digest[i] & 0xff));
-            return value.toString();
-        }
     }
 
 }
