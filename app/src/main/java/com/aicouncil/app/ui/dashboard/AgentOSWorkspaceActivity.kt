@@ -1599,7 +1599,7 @@ private fun AgentsScreen(
             }
         }
         Text(
-            "Тестовые комбинации не меняют сохранённые роли и ключи провайдеров. Их состав передаётся только внутри текста запуска.",
+            "Временные системные роли передаются только в текущий запуск. Сохранённые роли, API-ключи и настройки провайдеров не перезаписываются.",
             color = AMuted,
             style = MaterialTheme.typography.labelSmall
         )
@@ -2007,6 +2007,11 @@ private fun AgentOSTeamRunDialog(
                     "Режим: Глубокий анализ · 3 эксперта → взаимная критика → координатор.",
                     color = AGreenBright,
                     style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    "Каждый слот получает собственную временную system-инструкцию поверх сохранённой роли. После запуска настройки остаются прежними.",
+                    color = AMuted,
+                    style = MaterialTheme.typography.labelSmall
                 )
                 Text(
                     "Заполнено слотов провайдеров: $configuredProviderSlots/4. Считается наличие endpoint и model; реальное подключение проверяется отдельно.",
