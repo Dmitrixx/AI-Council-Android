@@ -149,6 +149,7 @@ public final class AgentOSAgentWorker extends Worker {
             config.apiKey = apiKey;
             config.sendAuthorization = !apiKey.isEmpty();
             config.maxSteps = Math.max(1, Math.min(12, run.maxSteps));
+            config.conversationJson = run.conversationJson;
             if (profile != null) {
                 AgentOSAgentProfileConfig.apply(config, profile.getSystemPrompt(),
                         (double) profile.getTemperature());
@@ -179,6 +180,10 @@ public final class AgentOSAgentWorker extends Worker {
                             runtime.recordEvent(run.id, "", error ? "TOOL_FAILED" : "TOOL_COMPLETED",
                                     payload("tool", toolName, "error", String.valueOf(error),
                                             "outputLength", String.valueOf(output == null ? 0 : output.length())));
+                        }
+
+                        @Override public void onConversationUpdated(String conversationJson) {
+                            runtime.saveConversationSnapshot(run.id, conversationJson);
                         }
                     },
                     (toolName, argumentsJson) -> false

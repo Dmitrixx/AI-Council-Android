@@ -116,6 +116,7 @@ check("AgentOS Runtime pause persists when WorkManager stops the Worker", "Agent
 check("direct AgentOS runs receive stable task identities for history", workspace_entry.count("val effectiveTaskId = taskId.ifBlank") >= 2)
 
 check("AgentOS background agent has a foreground notification and explicit cancellation", all(marker in worker for marker in ("setForegroundAsync(", "createCancelPendingIntent(getId())", "isStopped()", "pauseRun(")))
+check("AgentOS transcript recovery uses an additive Room migration", "conversationJson" in (runtime_root / "AgentOSRunEntity.java").read_text(encoding="utf-8") and "MIGRATION_1_2" in runtime_database.read_text(encoding="utf-8") and "conversation_json TEXT NOT NULL DEFAULT ''" in runtime_database.read_text(encoding="utf-8") and "config.conversationJson = run.conversationJson" in worker and "onConversationUpdated(String conversationJson)" in worker)
 check("AgentOS background tool policy is read-only and allow-listed", background_policy.is_file() and all(marker in tool_policy for marker in ('"calculate"', '"web_search"', '"read_url"', "requiresConfirmation")) and "AgentOSBackgroundToolPolicy.requireAllowed(" in worker and background_policy_test.is_file())
 check("AgentOS background worker does not register MCP or webhook tools", all(marker not in worker for marker in ("new McpClient(", "UserWebhookTool", "mcpToken", "webhook_")))
 council_entry_start = workspace_entry.find("fun runCouncil")

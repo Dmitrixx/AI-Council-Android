@@ -73,6 +73,29 @@ public class AgentOSRuntimeRepositoryTest {
     }
 
     @Test
+    public void conversationSnapshotSurvivesRepositoryReopen() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        String dbName = "agentos-runtime-conversation-test.db";
+        context.deleteDatabase(dbName);
+
+        AgentOSRuntimeRepository repository = new AgentOSRuntimeRepository(context, dbName);
+        AgentOSRunEntity run = repository.createRun(
+                "task-conversation", "Conversation snapshot test", "", "research", "", "", "{}", 8, 0L);
+        String transcript = "[{\"role\":\"system\",\"content\":\"system\"},"
+                + "{\"role\":\"user\",\"content\":\"task\"},"
+                + "{\"role\":\"assistant\",\"content\":\"done\"}]";
+        repository.saveConversationSnapshot(run.id, transcript);
+        repository.close();
+
+        AgentOSRuntimeRepository reopened = new AgentOSRuntimeRepository(context, dbName);
+        AgentOSRunEntity persisted = reopened.getRun(run.id);
+        assertNotNull(persisted);
+        assertEquals(transcript, persisted.conversationJson);
+        reopened.close();
+        context.deleteDatabase(dbName);
+    }
+
+    @Test
     public void terminalResultAndErrorArePersistedAndCannotBeOverwritten() {
         Context context = ApplicationProvider.getApplicationContext();
         String dbName = "agentos-runtime-terminal-test.db";

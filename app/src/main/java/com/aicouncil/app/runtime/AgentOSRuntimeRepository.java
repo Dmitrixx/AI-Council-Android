@@ -5,6 +5,7 @@ import android.content.Context;
 import com.aicouncil.app.SecretRedactor;
 import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.List;
@@ -180,6 +181,31 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
 
     public synchronized AgentOSRunEntity getRun(String runId) {
         return dao.getRun(runId);
+    }
+
+    /** Stores a redacted, validated model/tool protocol transcript for WorkManager recovery. */
+    public synchronized void saveConversationSnapshot(String runId, String conversationJson) {
+        if (runId == null || runId.trim().isEmpty()) throw new IllegalArgumentException("runId");
+        if (conversationJson == null || conversationJson.trim().isEmpty()) {
+            throw new IllegalArgumentException("conversationJson");
+        }
+        String safe = SecretRedactor.redact(conversationJson, null);
+        if (safe.length() > 512 * 1024) {
+            throw new IllegalArgumentException("Agent conversation snapshot exceeds 512 KiB");
+        }
+        try {
+            new JSONArray(safe);
+        } catch (Exception invalidJson) {
+            throw new IllegalArgumentException("Agent conversation snapshot is not valid JSON", invalidJson);
+        }
+        final long now = System.currentTimeMillis();
+        database.runInTransaction(() -> {
+            AgentOSRunEntity current = requireRun(runId);
+            if (isFinished(parseStatus(current.status))) return;
+            current.conversationJson = safe;
+            current.updatedAt = now;
+            dao.updateRun(current);
+        });
     }
 
     public synchronized List<AgentOSRunEntity> getRunsForTask(String taskId) {

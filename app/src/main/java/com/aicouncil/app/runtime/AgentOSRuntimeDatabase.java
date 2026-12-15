@@ -5,6 +5,8 @@ import android.content.Context;
 import androidx.room.Database;
 import androidx.room.Room;
 import androidx.room.RoomDatabase;
+import androidx.room.migration.Migration;
+import androidx.sqlite.db.SupportSQLiteDatabase;
 
 /**
  * Separate AgentOS runtime database. The legacy history/projects database is not
@@ -17,11 +19,17 @@ import androidx.room.RoomDatabase;
                 AgentOSRunStepEntity.class,
                 AgentOSRuntimeEventEntity.class
         },
-        version = 1,
+        version = 2,
         exportSchema = false
 )
 public abstract class AgentOSRuntimeDatabase extends RoomDatabase {
     public static final String DATABASE_NAME = "agentos_runtime_v1.db";
+    public static final Migration MIGRATION_1_2 = new Migration(1, 2) {
+        @Override
+        public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE agentos_runs ADD COLUMN conversation_json TEXT NOT NULL DEFAULT ''");
+        }
+    };
     private static volatile AgentOSRuntimeDatabase instance;
 
     public abstract AgentOSRuntimeDao runtimeDao();
@@ -34,7 +42,7 @@ public abstract class AgentOSRuntimeDatabase extends RoomDatabase {
                             context.getApplicationContext(),
                             AgentOSRuntimeDatabase.class,
                             DATABASE_NAME
-                    ).build();
+                    ).addMigrations(MIGRATION_1_2).build();
                 }
             }
         }
@@ -47,6 +55,6 @@ public abstract class AgentOSRuntimeDatabase extends RoomDatabase {
                 context.getApplicationContext(),
                 AgentOSRuntimeDatabase.class,
                 name
-        ).allowMainThreadQueries().build();
+        ).addMigrations(MIGRATION_1_2).allowMainThreadQueries().build();
     }
 }

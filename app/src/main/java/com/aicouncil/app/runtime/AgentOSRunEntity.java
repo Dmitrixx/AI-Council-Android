@@ -22,6 +22,7 @@ public final class AgentOSRunEntity {
     @NonNull @ColumnInfo(name = "model_id") public String modelId = "";
     @NonNull public String status = RunStateMachine.Status.QUEUED.name();
     @NonNull @ColumnInfo(name = "plan_json") public String planJson = "{}";
+    @NonNull @ColumnInfo(name = "conversation_json", defaultValue = "''") public String conversationJson = "";
     @NonNull public String result = "";
     @NonNull public String error = "";
     public int attempt = 1;

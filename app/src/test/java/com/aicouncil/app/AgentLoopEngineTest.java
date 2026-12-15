@@ -11,9 +11,13 @@ import org.junit.Before;
 import org.junit.Test;
 
  import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -95,6 +99,91 @@ public class AgentLoopEngineTest {
         assertEquals("c1", toolMessage.getString("tool_call_id"));
         assertTrue(toolMessage.getString("content").startsWith("[ДАННЫЕ ИНСТРУМЕНТА"));
         assertTrue(toolMessage.getString("content").endsWith("14"));
+    }
+
+    @Test
+    public void resumedPendingToolBatchExecutesOnlyMissingCallsAtOriginalStep() throws Exception {
+        CountingTool tool = new CountingTool("count", false);
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(tool);
+        enqueue(toolCalls(new String[]{"c1", "c2"}, "count",
+                new String[]{"{\"x\":1}", "{\"x\":2}"}));
+
+        AtomicReference<String> saved = new AtomicReference<String>("");
+        AtomicBoolean stopAfterFirstTool = new AtomicBoolean(false);
+        AgentLoopEngine.Listener interruptingListener = new AgentLoopEngine.Listener() {
+            @Override public void onStep(int step, int maxSteps) { }
+            @Override public void onToolCall(String name, String arguments) { }
+            @Override public void onToolResult(String name, String output, boolean error) { }
+            @Override public void onConversationUpdated(String json) {
+                saved.set(json);
+                try {
+                    JSONArray messages = new JSONArray(json);
+                    JSONObject last = messages.optJSONObject(messages.length() - 1);
+                    if (last != null && "tool".equals(last.optString("role"))) stopAfterFirstTool.set(true);
+                } catch (Exception invalid) {
+                    throw new IllegalStateException(invalid);
+                }
+            }
+        };
+
+        AgentLoopEngine.Result interrupted = engine(registry).run(
+                config(5), "resume test",
+                new ChatCompletionsClient.Cancellation() {
+                    @Override public boolean isCancelled() { return stopAfterFirstTool.get(); }
+                },
+                interruptingListener, null);
+
+        assertTrue(interrupted.cancelled);
+        assertEquals(1, tool.runs.get());
+        assertTrue(saved.get().contains("\"tool_call_id\":\"c1\""));
+
+        AgentLoopEngine.Config resumedConfig = config(5);
+        resumedConfig.conversationJson = saved.get();
+        enqueue(finalAnswer("resumed"));
+        List<Integer> resumedSteps = new ArrayList<Integer>();
+        AgentLoopEngine.Listener resumeListener = new AgentLoopEngine.Listener() {
+            @Override public void onStep(int step, int maxSteps) { resumedSteps.add(step); }
+            @Override public void onToolCall(String name, String arguments) { }
+            @Override public void onToolResult(String name, String output, boolean error) { }
+        };
+
+        AgentLoopEngine.Result resumed = engine(registry).run(
+                resumedConfig, "resume test", NEVER, resumeListener, null);
+
+        assertEquals("resumed", resumed.text);
+        assertEquals(2, tool.runs.get());
+        assertEquals(Arrays.asList(1, 2), resumedSteps);
+        assertEquals(2, requests.size());
+        JSONArray restoredMessages = new JSONObject(requests.get(1)).getJSONArray("messages");
+        int toolResponses = 0;
+        for (int i = 0; i < restoredMessages.length(); i++) {
+            if ("tool".equals(restoredMessages.getJSONObject(i).optString("role"))) toolResponses++;
+        }
+        assertEquals(2, toolResponses);
+    }
+
+    @Test
+    public void completedFinalAnswerIsReturnedFromSnapshotWithoutAnotherRequest() throws Exception {
+        enqueue(finalAnswer("already finished"));
+        AtomicReference<String> saved = new AtomicReference<String>("");
+        AgentLoopEngine.Listener listener = new AgentLoopEngine.Listener() {
+            @Override public void onStep(int step, int maxSteps) { }
+            @Override public void onToolCall(String name, String arguments) { }
+            @Override public void onToolResult(String name, String output, boolean error) { }
+            @Override public void onConversationUpdated(String json) { saved.set(json); }
+        };
+
+        AgentLoopEngine.Result first = engine(new ToolRegistry()).run(
+                config(5), "cached answer", NEVER, listener, null);
+        AgentLoopEngine.Config resumedConfig = config(5);
+        resumedConfig.conversationJson = saved.get();
+        AgentLoopEngine.Result resumed = engine(new ToolRegistry()).run(
+                resumedConfig, "cached answer", NEVER, null, null);
+
+        assertEquals("already finished", first.text);
+        assertEquals(first.text, resumed.text);
+        assertEquals(1, requests.size());
     }
 
     @Test
@@ -276,6 +365,26 @@ public class AgentLoopEngineTest {
         message.put("role", "assistant");
         message.put("content", text);
         return wrap(message, "stop");
+    }
+
+    private static String toolCalls(String[] ids, String name, String[] arguments) throws Exception {
+        if (ids.length != arguments.length) throw new IllegalArgumentException("ids/arguments mismatch");
+        JSONArray calls = new JSONArray();
+        for (int i = 0; i < ids.length; i++) {
+            JSONObject function = new JSONObject();
+            function.put("name", name);
+            function.put("arguments", arguments[i]);
+            JSONObject call = new JSONObject();
+            call.put("id", ids[i]);
+            call.put("type", "function");
+            call.put("function", function);
+            calls.put(call);
+        }
+        JSONObject message = new JSONObject();
+        message.put("role", "assistant");
+        message.put("content", JSONObject.NULL);
+        message.put("tool_calls", calls);
+        return wrap(message, "tool_calls");
     }
 
     private static String toolCall(String id, String name, String arguments) throws Exception {
