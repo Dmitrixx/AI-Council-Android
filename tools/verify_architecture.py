@@ -60,7 +60,7 @@ check("workflow intentionally skips assembling an installable debug APK", "testD
 check("workflow publishes the signed release APK and SHA-256 checksum as an artifact", "ai-council-release-apk-" in workflow and "app-release.apk.sha256" in workflow and "Build signed release APK" in workflow and "actions/upload-artifact@" in workflow)
 check("push builds are enabled for every repository branch", "branches:\n      - '**'" in workflow)
 check("all non-fork builds prepare the persistent release signing key", "id: release_signing" in workflow and "ANDROID_KEYSTORE_BASE64" in workflow and "steps.release_signing.outputs.available == 'true'" in workflow)
-check("every signed build is packaged and published as a GitHub Release", "assembleRelease" in workflow and "Publish signed release APK for every successful build" in workflow and "gh release create" in workflow)
+check("public GitHub Releases are restricted to main while signed APK artifacts remain available on feature branches", "assembleRelease" in workflow and "Publish signed release only from main" in workflow and "github.ref == 'refs/heads/main'" in workflow and "gh release create" in workflow and "ai-council-release-apk-" in workflow)
 check("release publishing uses the scoped GITHUB_TOKEN and contents write permission", "contents: write" in workflow and "GH_TOKEN: ${{ github.token }}" in workflow and "publish_available == 'true'" in workflow and "secrets.RELEASE_TOKEN" not in workflow)
 check("release failure diagnostics identify the scoped GITHUB_TOKEN", "Check that GITHUB_TOKEN" in workflow and "RELEASE_TOKEN" not in workflow)
 check("workflow runs once per branch push without a duplicate pull_request trigger", "branches:\n      - '**'" in workflow and "pull_request:" not in workflow)
