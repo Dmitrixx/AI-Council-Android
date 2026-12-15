@@ -692,7 +692,12 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
             val preset = selectedTeam
             selectedTeam = null
             if (preset != null) {
-                activity.runCouncil(preset.buildPrompt(task), preset.mode, web = preset.webSearch, teamPreset = preset)
+                activity.runCouncil(
+                    preset.buildPrompt(task),
+                    preset.mode,
+                    web = preset.webSearch && !teamReadiness.isLocalOnlyEnabled,
+                    teamPreset = preset
+                )
             }
         }
     )
@@ -1595,7 +1600,8 @@ private fun AgentsScreen(
                 }
                 Text(
                     "Глубокий анализ · 3 эксперта + координатор · " +
-                        if (preset.webSearch) "поиск включён" else "без веб-поиска",
+                        if (preset.webSearch && !readiness.isLocalOnlyEnabled) "поиск включён"
+                        else if (preset.webSearch) "поиск выключен Local Only" else "без веб-поиска",
                     color = AGreenBright,
                     style = MaterialTheme.typography.labelSmall
                 )
@@ -2076,10 +2082,16 @@ private fun AgentOSTeamRunDialog(
                     color = AMuted,
                     style = MaterialTheme.typography.labelSmall
                 )
-                if (preset.webSearch) {
+                if (preset.webSearch && !readiness.isLocalOnlyEnabled) {
                     Text(
                         "Для этой комбинации дополнительно включён веб-поиск; у поискового провайдера могут быть отдельные лимиты и расходы.",
                         color = AAmber,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                } else if (preset.webSearch) {
+                    Text(
+                        "Веб-поиск выключен: активен режим «Только локальные ИИ».",
+                        color = AMuted,
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
