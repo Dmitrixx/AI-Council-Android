@@ -239,6 +239,16 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
                         || !existing.inputJson.equals(safeInput)) {
                     throw new IllegalStateException("Idempotency key was reused with different step input");
                 }
+                if ("PAUSED".equals(existing.status)) {
+                    existing.status = "RUNNING";
+                    existing.error = "";
+                    existing.updatedAt = now;
+                    existing.startedAt = now;
+                    dao.updateStep(existing);
+                    appendEventInternal(runId, existing.id, "STEP_RESUMED",
+                            jsonPayload("index", String.valueOf(existing.stepIndex),
+                                    "kind", existing.kind), now);
+                }
                 result[0] = existing;
                 return;
             }
@@ -265,6 +275,21 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
             result[0] = saved;
         });
         return result[0];
+    }
+
+    /** Mark an interrupted read-only tool call resumable instead of permanently failed. */
+    public synchronized void pauseStep(String runId, String idempotencyKey, String reason) {
+        final long now = System.currentTimeMillis();
+        database.runInTransaction(() -> {
+            AgentOSRunStepEntity step = dao.getStepByIdempotencyKey(runId, idempotencyKey);
+            if (step == null || !"RUNNING".equals(step.status)) return;
+            step.status = "PAUSED";
+            step.error = redact(reason, 1000);
+            step.updatedAt = now;
+            dao.updateStep(step);
+            appendEventInternal(runId, step.id, "STEP_PAUSED",
+                    jsonPayload("reason", step.error), now);
+        });
     }
 
     public synchronized AgentOSRunStepEntity completeStep(
