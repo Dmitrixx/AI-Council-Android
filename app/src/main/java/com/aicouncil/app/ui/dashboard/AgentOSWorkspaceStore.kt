@@ -401,6 +401,17 @@ object AgentOSWorkspaceStore {
         }
     }
 
+    @JvmStatic @Synchronized fun queueAgentRun(context: Context, taskId: String) {
+        if (taskId.isBlank()) return
+        val now = System.currentTimeMillis()
+        saveRuns(context, getRuns(context).map { item ->
+            if (item.taskId == taskId && item.route == "agent" && item.status == "Paused") {
+                item.copy(status = "Queued", finishedAt = 0L, resultPreview = "")
+            } else item
+        })
+        setTaskStatus(context, taskId, "Queued")
+    }
+
     @JvmStatic @Synchronized fun resumeAgentRun(context: Context, taskId: String) {
         if (taskId.isNotBlank()) {
             saveRuns(context, getRuns(context).map { item ->
