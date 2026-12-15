@@ -85,10 +85,13 @@ council_entry = (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java")
 check("AgentOS creates a durable Run before opening a compatibility execution screen", "createAndStartRunAsync(" in workspace_entry and 'putExtra("agentos_run_id", runId)' in workspace_entry)
 check("single-agent execution persists terminal and interrupted states", "finishRunAsync(" in agent_entry and "interruptRunAsync(" in agent_entry and "RunStateMachine.Status.CANCELLED" in agent_entry and "RunStateMachine.Status.FAILED" in agent_entry)
 check("multi-agent compatibility execution persists terminal and interrupted states", "finishRunAsync(" in council_entry and "interruptRunAsync(" in council_entry and 'getStringExtra("agentos_run_id")' in council_entry)
-check("durable runtime terminal result is immutable and instrumented", "AgentOSRuntimeRepositoryTest.java" in str(ROOT) and "terminalResultAndErrorArePersistedAndCannotBeOverwritten" in (ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSRuntimeRepositoryTest.java").read_text(encoding="utf-8"))
+runtime_instrumentation_test = ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSRuntimeRepositoryTest.java"
+check("durable runtime terminal result is immutable and instrumented", runtime_instrumentation_test.is_file() and "terminalResultAndErrorArePersistedAndCannotBeOverwritten" in runtime_instrumentation_test.read_text(encoding="utf-8"))
 
 check("Provider catalog reads existing four slots without copying credentials", all((ROOT / ("app/src/main/java/com/aicouncil/app/" + name)).is_file() for name in ("ProviderConfigRepository.java", "ProviderSecretCodec.java", "ProviderSecretFormat.java")) and "getPrimaryProvider(" in (ROOT / "app/src/main/java/com/aicouncil/app/AgentActivity.java").read_text(encoding="utf-8"))
-check("Provider catalog supports both existing encrypted secret encodings", all(marker in (ROOT / "app/src/main/java/com/aicouncil/app/ProviderSecretCodec.java").read_text(encoding="utf-8") for marker in ("SETTINGS_AES_GCM", "COUNCIL_AES_GCM_PACKED", "AICouncilKeyV4")))
+secret_codec = ROOT / "app/src/main/java/com/aicouncil/app/ProviderSecretCodec.java"
+secret_format = ROOT / "app/src/main/java/com/aicouncil/app/ProviderSecretFormat.java"
+check("Provider catalog supports both existing encrypted secret encodings", all(marker in secret_format.read_text(encoding="utf-8") for marker in ("SETTINGS_AES_GCM", "COUNCIL_AES_GCM_PACKED")) and "AICouncilKeyV4" in secret_codec.read_text(encoding="utf-8"))
 check("Provider secret and endpoint compatibility tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/ProviderSecretFormatTest.java").is_file() and (ROOT / "app/src/test/java/com/aicouncil/app/ProviderConfigRepositoryTest.java").is_file())
 check("RunStateMachine JVM tests cover run state transitions", (ROOT / "app/src/test/java/com/aicouncil/app/runtime/RunStateMachineTest.java").is_file())
 
