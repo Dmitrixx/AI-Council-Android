@@ -101,13 +101,14 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
                 AgentOSRunEntity current = repository.getRun(id);
                 if (current == null) return;
                 RunStateMachine.Status status = parseStatus(current.status);
-                if (status != RunStateMachine.Status.PAUSED
-                        && RunStateMachine.canTransition(status, RunStateMachine.Status.PAUSED)) {
+                boolean paused = status == RunStateMachine.Status.PAUSED;
+                if (!paused && RunStateMachine.canTransition(status, RunStateMachine.Status.PAUSED)) {
                     repository.transitionRun(id, RunStateMachine.Status.PAUSED);
                     repository.recordEvent(id, "", "BACKGROUND_WORK_PAUSED",
                             jsonPayload("reason", message));
+                    paused = true;
                 }
-                AgentOSWorkspaceStore.pauseAgentRun(app, current.taskId, message);
+                if (paused) AgentOSWorkspaceStore.pauseAgentRun(app, current.taskId, message);
             } catch (Exception failure) {
                 android.util.Log.e("AgentOSRuntime", "Unable to persist paused run state", failure);
             }
