@@ -55,145 +55,74 @@ jobs:
             echo "project_dir=$(dirname "$settings")" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Fix PDFBox-Android imports for production and smoke stubs
+      - name: Verify PDFBox-Android imports and tracked smoke stubs
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         run: |
           set -euo pipefail
           for file in app/src/main/java/com/aicouncil/app/DocumentTextExtractor.java app/src/main/java/com/aicouncil/app/ocr/OcrDocumentProcessor.java; do
             test -f "$file"
-            sed -i 's/org\.apache\.pdfbox/com.tom_roush.pdfbox/g' "$file"
+            if grep -Eq '^[[:space:]]*import[[:space:]]+org\\.apache\\.pdfbox' "$file"; then
+              echo "::error::Legacy org.apache.pdfbox import remains in $file"
+              exit 1
+            fi
           done
-          old_pd="tools/desktop_smoke/src/org/apache/pdfbox/pdmodel/PDDocument.java"
-          old_ts="tools/desktop_smoke/src/org/apache/pdfbox/text/PDFTextStripper.java"
-          new_pd="tools/desktop_smoke/src/com/tom_roush/pdfbox/pdmodel/PDDocument.java"
-          new_ts="tools/desktop_smoke/src/com/tom_roush/pdfbox/text/PDFTextStripper.java"
-          mkdir -p "$(dirname "$new_pd")" "$(dirname "$new_ts")"
-          if [[ -f "$old_pd" ]]; then sed -i 's/org\.apache\.pdfbox/com.tom_roush.pdfbox/g' "$old_pd"; mv "$old_pd" "$new_pd"; fi
-          if [[ -f "$old_ts" ]]; then sed -i 's/org\.apache\.pdfbox/com.tom_roush.pdfbox/g' "$old_ts"; mv "$old_ts" "$new_ts"; fi
+          test -f tools/desktop_smoke/src/com/tom_roush/pdfbox/pdmodel/PDDocument.java
+          test -f tools/desktop_smoke/src/com/tom_roush/pdfbox/text/PDFTextStripper.java
+          test ! -e tools/desktop_smoke/src/org/apache/pdfbox/pdmodel/PDDocument.java
+          test ! -e tools/desktop_smoke/src/org/apache/pdfbox/text/PDFTextStripper.java
+          echo "PDFBox-Android package imports and tracked smoke stubs verified; no files changed."
 
-      - name: Apply MainActivity policy extracts (idempotent; permanent on main)
+      - name: Verify full tracked MainActivity source
         shell: bash
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_mainactivity_extract_all.py" "${{ steps.source.outputs.project_dir }}"
 
-      - name: Wire bounded executors for council, search and IO
+      - name: Verify bounded executor wiring for council, search and IO
         shell: bash
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_runtime_architecture.py" "${{ steps.source.outputs.project_dir }}"
 
-      - name: Apply robust final-answer recovery to CouncilExecutionEngine
+      - name: Verify robust final-answer recovery in CouncilExecutionEngine
         shell: bash
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_robust_final_answer.py" "${{ steps.source.outputs.project_dir }}"
 
-      - name: Apply deliberation 2.13 intelligence (directional + confidence)
+      - name: Verify directional disagreement and confidence checks
         shell: bash
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_deliberation_2_13.py"
 
-      - name: Enhance coordinator synthesis and tool-aware prompts
+      - name: Verify coordinator synthesis and tool-aware prompts
         shell: bash
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_enhanced_synthesis.py" "${{ steps.source.outputs.project_dir }}"
 
-      - name: Fix Java compiler errors and align version metadata
+      - name: Verify Java compatibility and app version metadata
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
+          python3 "$GITHUB_WORKSPACE/.github/scripts/verify_source_contracts.py" "${{ steps.source.outputs.project_dir }}"
 
-          def replace_once(path, old, new, already_fixed):
-              file = Path(path)
-              content = file.read_text(encoding="utf-8")
-              if old in content:
-                  content = content.replace(old, new, 1)
-                  file.write_text(content, encoding="utf-8")
-              elif already_fixed not in content:
-                  if path.endswith("MainActivity.java") and "class MainActivity" in content and "extends Activity" in content:
-                      print("MainActivity already a full activity; skip legacy chip patch")
-                  else:
-                      raise SystemExit("Unexpected source shape in " + path)
-
-          replace_once(
-              "app/src/main/java/com/aicouncil/app/ChatCompletionsClient.java",
-              "\n".join([
-                  '                        Object maxTokens = body.opt("max_tokens");',
-                  '                        body.remove("max_tokens");',
-                  '                        body.put("max_completion_tokens", maxTokens == null ? 2048 : maxTokens);',
-                  '                        completionTokenField = true;'
-              ]),
-              "\n".join([
-                  '                        Object maxTokens = body.opt("max_tokens");',
-                  '                        body.remove("max_tokens");',
-                  '                        try {',
-                  '                            body.put("max_completion_tokens", maxTokens == null ? 2048 : maxTokens);',
-                  '                        } catch (Exception invalidFallbackJson) {',
-                  '                            return new Result(text.toString(), "Ошибка запроса: не удалось подготовить совместимый лимит токенов.", false, false);',
-                  '                        }',
-                  '                        completionTokenField = true;'
-              ]),
-              "catch (Exception invalidFallbackJson)"
-          )
-
-          replace_once(
-              "app/src/main/java/com/aicouncil/app/MainActivity.java",
-              "\n".join([
-                  '        String[] compactModes={"Быстрый","Совет","Проверка","Разбор","Авто"}; TextView[] chipViews=new TextView[compactModes.length];',
-                  '        for(int mi=0;mi<compactModes.length;mi++){'
-              ]),
-              "\n".join([
-                  '        String[] compactModes={"Быстрый","Совет","Проверка","Разбор","Авто"}; TextView[] chipViews=new TextView[compactModes.length];',
-                  '        TextView modeDescription=text("Два независимых ответа и вывод координатора.",13,MUTED,false);',
-                  '        for(int mi=0;mi<compactModes.length;mi++){'
-              ]),
-              'TextView modeDescription=text("Три независимых эксперта (включая аудит доказательств), затем отдельный координатор.",13,MUTED,false);'
-          )
-          activity = Path("app/src/main/java/com/aicouncil/app/MainActivity.java")
-          content = activity.read_text(encoding="utf-8")
-          later = '        TextView modeDescription=text("Два независимых ответа и вывод координатора.",13,MUTED,false); modeDescription.setPadding(0,dp(3),0,dp(10)); taskCard.addView(modeDescription);'
-          if later in content:
-              content = content.replace(later, '        modeDescription.setPadding(0,dp(3),0,dp(10)); taskCard.addView(modeDescription);', 1)
-              activity.write_text(content, encoding="utf-8")
-
-          # Prefer version from app/build.gradle (source of truth).
-          gradle = Path("app/build.gradle")
-          gt = gradle.read_text(encoding="utf-8")
-          m_name = re.search(r"versionName\s+'([^']+)'", gt)
-          m_code = re.search(r"versionCode\s+(\d+)", gt)
-          TARGET = m_name.group(1) if m_name else "2.87.0"
-          CODE = int(m_code.group(1)) if m_code else 154
-
-          content = activity.read_text(encoding="utf-8")
-          m_app = re.search(r'APP_VERSION = "([^"]+)"', content)
-          current_app = m_app.group(1) if m_app else ""
-          if current_app != TARGET:
-              content = re.sub(r'APP_VERSION = "[^"]+"', 'APP_VERSION = "%s"' % TARGET, content, count=1)
-              activity.write_text(content, encoding="utf-8")
-              print("Aligned MainActivity APP_VERSION to", TARGET)
-          PY
-
-      - name: Add user-configurable PDF OCR page limit (5 / 20)
+      - name: Verify configurable PDF OCR page limit (5 / 20)
         shell: bash
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_ocr_pdf_page_limit.py" "${{ steps.source.outputs.project_dir }}"
 
-      - name: Restore static-verify marker strings in MainActivity
+      - name: Verify tracked static markers and README
         shell: bash
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_verify_markers.py" "${{ steps.source.outputs.project_dir }}"
 
-      - name: Add Android UI instrumentation tests and accessibility state
+      - name: Verify tracked Android UI tests and accessibility state
         shell: bash
         run: |
           set -euo pipefail
@@ -341,10 +270,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish signed release APK for every successful build
+      - name: Publish signed release only from main
         id: publish_release
         continue-on-error: true
-        if: steps.release_signing.outputs.available == 'true' && steps.release_signing.outputs.publish_available == 'true'
+        if: steps.release_signing.outputs.available == 'true' && steps.release_signing.outputs.publish_available == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -371,17 +300,13 @@ jobs:
             printf -- '- Android versionCode: %s\n' "$build_number"
             printf -- '- APK signature: repository release key\n'
             printf -- '- SHA-256 checksum: attached\n'
-            if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
-              printf '\nStable release from main.\n'
-            else
-              printf '\nPreview release from a non-main build.\n'
-            fi
+            printf '\nBuild published from main.\n'
           } > "$notes"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$asset" "$checksum" --clobber
           else
             release_args=("$tag" --title "AI Council ${version} (build ${build_number})" --notes-file "$notes" --target "$GITHUB_SHA")
-            if [[ "$GITHUB_EVENT_NAME" != "push" || "$GITHUB_REF" != "refs/heads/main" ]]; then
+            if [[ "$version" =~ (alpha|beta|rc) ]]; then
               release_args+=(--prerelease)
             fi
             gh release create "${release_args[@]}" "$asset" "$checksum"

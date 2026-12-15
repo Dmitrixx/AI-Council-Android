@@ -1,3 +1,13 @@
+# 5.0.0-alpha.1 — усиление фоновой безопасности и воспроизводимости сборки
+
+- Фоновый AgentOS Worker применяет FreeOnly и LocalOnly к реально выбранному AI endpoint до отправки запроса.
+- Явно выбранный слот провайдера больше не подменяется незаметно первичным провайдером при ошибке конфигурации или чтения секрета.
+- Выделены отдельные ограниченные executors для фоновых операций, Совета ИИ, поиска и IO; Room закрывается после завершения рабочих пулов.
+- Проверки CI для accessibility, OCR PDF, Deliberation Intelligence и исходников стали read-only: workflow проверяет закоммиченный код вместо переписывания файлов перед сборкой.
+- Публичные GitHub Releases выпускаются только из main; feature-ветки сохраняют APK как workflow artifacts.
+- OCR PDF: пять страниц по умолчанию, до двадцати по явному выбору пользователя.
+- Проверки: Run 1775 — JVM unit tests, компиляция instrumentation sources, static verification, architecture verification, desktop smoke tests и подписанный Release APK. Физическое устройство этим запуском не проверялось.
+
 # 5.0.0-alpha.1 — AgentOS становится единственной оболочкой
 
 - Единственный Android launcher переключён на AgentOS Workspace; приложение стартует на Home. Навигация: Home, Tasks, Workflows, Agents, Integrations.
