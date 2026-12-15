@@ -19,6 +19,7 @@ public class AgentOSTeamReadinessTest {
         AgentOSTeamReadiness.Report result = AgentOSTeamReadiness.evaluate(
                 CLOUD_ENDPOINTS, MODELS, false, new boolean[4], false);
         assertTrue(result.isReady());
+        assertFalse(result.isLocalOnlyEnabled());
         assertEquals(4, result.getConfiguredCount());
         assertTrue(result.getSummary().contains("4/4"));
     }
@@ -57,6 +58,7 @@ public class AgentOSTeamReadinessTest {
         AgentOSTeamReadiness.Report cloudResult = AgentOSTeamReadiness.evaluate(
                 CLOUD_ENDPOINTS, MODELS, false, new boolean[4], true);
         assertFalse(cloudResult.isReady());
+        assertTrue(cloudResult.isLocalOnlyEnabled());
         assertEquals(Arrays.asList(0, 1, 2, 3), cloudResult.getNonLocalSlots());
 
         String[] local = {
@@ -68,6 +70,7 @@ public class AgentOSTeamReadinessTest {
         AgentOSTeamReadiness.Report localResult = AgentOSTeamReadiness.evaluate(
                 local, MODELS, false, new boolean[4], true);
         assertTrue(localResult.isReady());
+        assertTrue(localResult.isLocalOnlyEnabled());
     }
 
     @Test
