@@ -38,6 +38,23 @@ class AgentOSTeamPresetsTest {
         }
     }
 
+    @Test
+    fun eachTeamCreatesASeparateTemporarySystemRoleForEachCouncilSlot() {
+        AgentOSTeamPresets.all.forEach { preset ->
+            (1..4).forEach { slot ->
+                val override = preset.buildRoleOverride(slot)
+                assertTrue(override.contains("ИИ №$slot"))
+                assertTrue(override.contains(preset.roles.single { it.providerSlot == slot }.title))
+                assertTrue(override.contains("ВРЕМЕННАЯ РОЛЬ"))
+            }
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun unknownProviderSlotIsRejected() {
+        AgentOSTeamPresets.all.first().buildRoleOverride(5)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun blankTaskIsRejected() {
         AgentOSTeamPresets.all.first().buildPrompt("   ")
