@@ -114,7 +114,12 @@ check("direct AgentOS runs receive stable task identities for history", workspac
 check("AgentOS background agent has a foreground notification and explicit cancellation", all(marker in worker for marker in ("setForegroundAsync(", "createCancelPendingIntent(getId())", "isStopped()", "pauseRun(")))
 check("AgentOS background tool policy is read-only and allow-listed", background_policy.is_file() and all(marker in tool_policy for marker in ('"calculate"', '"web_search"', '"read_url"', "requiresConfirmation")) and "AgentOSBackgroundToolPolicy.requireAllowed(" in worker and background_policy_test.is_file())
 check("AgentOS background worker does not register MCP or webhook tools", all(marker not in worker for marker in ("new McpClient(", "UserWebhookTool", "mcpToken", "webhook_")))
-check("AgentOS WorkManager path is used only for single-agent tasks", "backgroundAgent = true" in workspace_entry and "AgentOSAgentScheduler.enqueue(applicationContext, runId)" in workspace_entry and 'startWithDurableRun(task, taskId, "multi_agent_review"' in workspace_entry and "backgroundAgent = true" not in workspace_entry[workspace_entry.find('startWithDurableRun(task, taskId, "multi_agent_review"'):workspace_entry.find("fun runAgent")])
+council_entry_start = workspace_entry.find("fun runCouncil")
+agent_entry_start = workspace_entry.find("fun runAgent")
+runtime_helper_start = workspace_entry.find("private fun startWithDurableRun")
+council_block = workspace_entry[council_entry_start:agent_entry_start] if council_entry_start >= 0 and agent_entry_start > council_entry_start else ""
+agent_block = workspace_entry[agent_entry_start:runtime_helper_start] if agent_entry_start >= 0 and runtime_helper_start > agent_entry_start else ""
+check("AgentOS WorkManager path is used only for single-agent tasks", "startWithDurableRun(task, effectiveTaskId, \"multi_agent_review\"" in council_block and "backgroundAgent = true" not in council_block and "backgroundAgent = true" in agent_block and "AgentOSAgentScheduler.enqueue(applicationContext, runId)" in workspace_entry)
 check("AgentOS background agent shares the real step counter with durable tool checkpoints", "final int[] currentStep = new int[]{0}" in worker and worker.count("currentStep))") >= 3 and "currentStep[0] = step" in worker)
 check("legacy Council recovery cannot interrupt a WorkManager agent run", "recoverInterruptedCouncilRun(this)" in workspace_entry and "pauseAgentRun(" in agent_entry and "recoverInterruptedRun(this)" not in agent_entry)
 check("legacy Council destruction recovers only the Council route", "recoverInterruptedCouncilRun(this)" in council_entry and "recoverInterruptedRun(this)" not in council_entry)
