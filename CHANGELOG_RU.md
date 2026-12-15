@@ -1,3 +1,21 @@
+# 5.0.0-alpha.1 — durable background-token budget and local endpoint privacy
+
+- Background AgentOS requests use the shared local-endpoint authorization policy; saved API keys are not sent to local Ollama/LM Studio endpoints.
+- Each background run has a durable output-token budget (16,384 by default, capped at 65,536). Room tracks reservations and settled usage across process restarts.
+- Model requests include a bounded `max_tokens`; providers that explicitly reject it may be retried once with `max_completion_tokens`.
+- Reported `completion_tokens` or `output_tokens` replace the reservation. If usage is absent and a request may have reached the provider, the reservation is retained conservatively.
+- This budget limits generated tokens, not input tokens, external search-provider charges, or fiat currency cost.
+
+# 5.0.0-alpha.1 — усиление фоновой безопасности и воспроизводимости сборки
+
+- Фоновый AgentOS Worker применяет FreeOnly и LocalOnly к реально выбранному AI endpoint до отправки запроса.
+- Явно выбранный слот провайдера больше не подменяется незаметно первичным провайдером при ошибке конфигурации или чтения секрета.
+- Выделены отдельные ограниченные executors для фоновых операций, Совета ИИ, поиска и IO; Room закрывается после завершения рабочих пулов.
+- Проверки CI для accessibility, OCR PDF, Deliberation Intelligence и исходников стали read-only: workflow проверяет закоммиченный код вместо переписывания файлов перед сборкой.
+- Публичные GitHub Releases выпускаются только из main; feature-ветки сохраняют APK как workflow artifacts.
+- OCR PDF: пять страниц по умолчанию, до двадцати по явному выбору пользователя.
+- Проверки: Run 1775 — JVM unit tests, компиляция instrumentation sources, static verification, architecture verification, desktop smoke tests и подписанный Release APK. Физическое устройство этим запуском не проверялось.
+
 # 5.0.0-alpha.1 — AgentOS становится единственной оболочкой
 
 - Единственный Android launcher переключён на AgentOS Workspace; приложение стартует на Home. Навигация: Home, Tasks, Workflows, Agents, Integrations.

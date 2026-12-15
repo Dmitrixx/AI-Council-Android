@@ -166,7 +166,8 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
         run.status = RunStateMachine.Status.QUEUED.name();
         run.planJson = redactJson(planJson, 16000);
         run.maxSteps = Math.max(1, Math.min(100, maxSteps));
-        run.tokenBudget = Math.max(0L, tokenBudget);
+        run.tokenBudget = AgentOSRunBudgetPolicy.normalizeTotal(tokenBudget);
+        run.tokenBudgetSpent = 0L;
         run.attempt = 1;
         run.createdAt = now;
         run.updatedAt = now;
@@ -181,6 +182,58 @@ public final class AgentOSRuntimeRepository implements AutoCloseable {
 
     public synchronized AgentOSRunEntity getRun(String runId) {
         return dao.getRun(runId);
+    }
+
+    /** Atomically reserve completion tokens before a model request is sent. */
+    public synchronized int reserveOutputTokens(String runId, int requestedTokens) {
+        if (runId == null || runId.trim().isEmpty()) throw new IllegalArgumentException("runId");
+        final int[] reserved = new int[]{0};
+        final long now = System.currentTimeMillis();
+        database.runInTransaction(() -> {
+            AgentOSRunEntity current = requireRun(runId);
+            RunStateMachine.Status status = parseStatus(current.status);
+            if (status != RunStateMachine.Status.PLANNING && status != RunStateMachine.Status.RUNNING) return;
+            int amount = AgentOSRunBudgetPolicy.reserve(current.tokenBudget, current.tokenBudgetSpent, requestedTokens);
+            if (amount <= 0) return;
+            current.tokenBudgetSpent += amount;
+            current.updatedAt = now;
+            dao.updateRun(current);
+            long remaining = AgentOSRunBudgetPolicy.remaining(current.tokenBudget, current.tokenBudgetSpent);
+            appendEventInternal(runId, "", "MODEL_OUTPUT_TOKENS_RESERVED",
+                    jsonPayload("reserved", String.valueOf(amount), "remaining", String.valueOf(remaining)), now);
+            reserved[0] = amount;
+        });
+        return reserved[0];
+    }
+
+    /** Settle actual output usage, or keep the reservation if provider billing is uncertain. */
+    public synchronized void settleOutputTokens(
+            String runId, int reservedTokens, int actualCompletionTokens,
+            boolean usageReported, boolean requestMayHaveBeenProcessed) {
+        if (runId == null || runId.trim().isEmpty()) throw new IllegalArgumentException("runId");
+        if (reservedTokens < 0 || actualCompletionTokens < 0) throw new IllegalArgumentException("token counts");
+        final long now = System.currentTimeMillis();
+        database.runInTransaction(() -> {
+            AgentOSRunEntity current = requireRun(runId);
+            current.tokenBudgetSpent = AgentOSRunBudgetPolicy.settleSpent(
+                    current.tokenBudgetSpent, reservedTokens, actualCompletionTokens,
+                    usageReported, requestMayHaveBeenProcessed);
+            current.updatedAt = now;
+            dao.updateRun(current);
+            long remaining = AgentOSRunBudgetPolicy.remaining(current.tokenBudget, current.tokenBudgetSpent);
+            appendEventInternal(runId, "", "MODEL_OUTPUT_TOKENS_SETTLED",
+                    jsonPayload("reserved", String.valueOf(reservedTokens),
+                            "actual", usageReported ? String.valueOf(actualCompletionTokens) : "unknown",
+                            "usageReported", String.valueOf(usageReported),
+                            "requestMayHaveBeenProcessed", String.valueOf(requestMayHaveBeenProcessed),
+                            "spent", String.valueOf(current.tokenBudgetSpent),
+                            "remaining", String.valueOf(remaining)), now);
+        });
+    }
+
+    public synchronized long remainingOutputTokens(String runId) {
+        AgentOSRunEntity current = dao.getRun(runId);
+        return current == null ? 0L : AgentOSRunBudgetPolicy.remaining(current.tokenBudget, current.tokenBudgetSpent);
     }
 
     /** Stores a redacted, validated model/tool protocol transcript for WorkManager recovery. */

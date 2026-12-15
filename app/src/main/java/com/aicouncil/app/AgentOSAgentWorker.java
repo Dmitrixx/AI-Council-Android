@@ -19,6 +19,7 @@ import androidx.work.WorkerParameters;
 import com.aicouncil.app.runtime.AgentOSRunEntity;
 import com.aicouncil.app.runtime.AgentOSRunStepEntity;
 import com.aicouncil.app.runtime.AgentOSRuntimeRepository;
+import com.aicouncil.app.runtime.AgentOSRunBudgetPolicy;
 import com.aicouncil.app.runtime.RunStateMachine;
 import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
 
@@ -115,8 +116,17 @@ public final class AgentOSAgentWorker extends Worker {
             String model = run.modelId == null || run.modelId.trim().isEmpty()
                     ? (provider == null ? "" : provider.model) : run.modelId.trim();
             String apiKey = provider == null ? "" : provider.apiKey;
-            if (endpoint.isEmpty() || model.isEmpty() || !EndpointPolicy.isAllowedApiBase(endpoint)) {
-                return failRun(context, runtime, run, "Не настроен совместимый AI-провайдер для фонового агента.");
+            SharedPreferences providerSettings = context.getSharedPreferences(
+                    ProviderConfigRepository.SETTINGS_PREFS, Context.MODE_PRIVATE);
+            boolean freeOnly = providerSettings.getBoolean("freeOnly", false);
+            boolean localOnly = providerSettings.getBoolean("localOnlyMode", false);
+            AgentOSProviderAccessPolicy.Decision access = AgentOSProviderAccessPolicy.evaluate(
+                    endpoint, provider != null && provider.freeProvider, freeOnly, localOnly);
+            if (!access.isAllowed()) {
+                return failRun(context, runtime, run, access.getUserMessage());
+            }
+            if (model.isEmpty()) {
+                return failRun(context, runtime, run, "Не выбрана модель для фонового агента.");
             }
 
             ProviderConfigRepository.SearchCredentials searchCredentials =
@@ -147,13 +157,28 @@ public final class AgentOSAgentWorker extends Worker {
             config.endpoint = endpoint;
             config.model = model;
             config.apiKey = apiKey;
-            config.sendAuthorization = !apiKey.isEmpty();
+            config.sendAuthorization = LocalAiPolicy.shouldSendAuthorization(endpoint, apiKey);
+            config.maxCompletionTokensPerRequest = AgentOSRunBudgetPolicy.DEFAULT_REQUEST_OUTPUT_TOKENS;
             config.maxSteps = Math.max(1, Math.min(12, run.maxSteps));
             config.conversationJson = run.conversationJson;
             if (profile != null) {
                 AgentOSAgentProfileConfig.apply(config, profile.getSystemPrompt(),
                         (double) profile.getTemperature());
             }
+
+            AgentLoopEngine.TokenBudgetController tokenBudget = new AgentLoopEngine.TokenBudgetController() {
+                @Override public int reserve(int requestedTokens) {
+                    return runtime.reserveOutputTokens(run.id, requestedTokens);
+                }
+                @Override public void settle(int reservedTokens, int actualCompletionTokens,
+                                             boolean usageReported, boolean requestMayHaveBeenProcessed) {
+                    runtime.settleOutputTokens(run.id, reservedTokens, actualCompletionTokens,
+                            usageReported, requestMayHaveBeenProcessed);
+                }
+                @Override public long remaining() {
+                    return runtime.remainingOutputTokens(run.id);
+                }
+            };
 
             AgentLoopEngine.Result result = engine.run(
                     config,
@@ -186,7 +211,8 @@ public final class AgentOSAgentWorker extends Worker {
                             runtime.saveConversationSnapshot(run.id, conversationJson);
                         }
                     },
-                    (toolName, argumentsJson) -> false
+                    (toolName, argumentsJson) -> false,
+                    tokenBudget
             );
 
             if (isStopped() || result.cancelled) {
@@ -336,14 +362,19 @@ public final class AgentOSAgentWorker extends Worker {
                 ProviderConfigRepository.ProviderConfig selected =
                         ProviderConfigRepository.getProvider(context, index);
                 if (selected != null && selected.isConfigured() && selected.isSecretReadable()) {
-                    return new RuntimeProvider(selected.endpoint(), selected.model(), selected.apiKeyForRequest());
+                    return new RuntimeProvider(selected.endpoint(), selected.model(),
+                            selected.apiKeyForRequest(), selected.isFreeProvider());
                 }
             } catch (Exception ignored) { }
+            // A persisted slot selection is explicit. Never silently switch to another
+            // provider when that slot is missing or its secret cannot be read.
+            return null;
         }
         ProviderConfigRepository.ProviderConfig primary =
                 ProviderConfigRepository.getPrimaryProvider(context);
         if (primary != null && primary.isConfigured() && primary.isSecretReadable()) {
-            return new RuntimeProvider(primary.endpoint(), primary.model(), primary.apiKeyForRequest());
+            return new RuntimeProvider(primary.endpoint(), primary.model(),
+                    primary.apiKeyForRequest(), primary.isFreeProvider());
         }
 
         SharedPreferences agent = context.getApplicationContext().getSharedPreferences(
@@ -354,17 +385,23 @@ public final class AgentOSAgentWorker extends Worker {
                 ProviderSecretCodec.decode(agent.getString("s_api", ""));
         if (endpoint == null || model == null || endpoint.trim().isEmpty()
                 || model.trim().isEmpty() || !secret.isReadable()) return null;
-        return new RuntimeProvider(endpoint.trim(), model.trim(), secret.value());
+        ProviderConfigRepository.ProviderConfig matching = ProviderConfigRepository.findMatchingProvider(
+                context, endpoint.trim(), model.trim());
+        boolean markedFree = matching != null && matching.isSecretReadable()
+                && matching.isFreeProvider();
+        return new RuntimeProvider(endpoint.trim(), model.trim(), secret.value(), markedFree);
     }
 
     private static final class RuntimeProvider {
         final String endpoint;
         final String model;
         final String apiKey;
-        RuntimeProvider(String endpoint, String model, String apiKey) {
+        final boolean freeProvider;
+        RuntimeProvider(String endpoint, String model, String apiKey, boolean freeProvider) {
             this.endpoint = endpoint == null ? "" : endpoint;
             this.model = model == null ? "" : model;
             this.apiKey = apiKey == null ? "" : apiKey;
+            this.freeProvider = freeProvider;
         }
     }
 

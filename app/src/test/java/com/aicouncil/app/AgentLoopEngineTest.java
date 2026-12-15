@@ -274,6 +274,54 @@ public class AgentLoopEngineTest {
     }
 
     @Test
+    public void outputTokenBudgetIsSentAndSettledFromProviderUsage() throws Exception {
+        JSONObject usage = new JSONObject();
+        usage.put("completion_tokens", 23);
+        enqueue(finalAnswerWithUsage("budgeted", usage));
+        AtomicInteger reserved = new AtomicInteger();
+        AtomicInteger settled = new AtomicInteger(-1);
+        AgentLoopEngine.TokenBudgetController budget = new AgentLoopEngine.TokenBudgetController() {
+            @Override public int reserve(int requestedTokens) {
+                reserved.set(requestedTokens);
+                return requestedTokens;
+            }
+            @Override public void settle(int amount, int actual, boolean usageReported,
+                                         boolean requestMayHaveBeenProcessed) {
+                assertEquals(1024, amount);
+                assertTrue(usageReported);
+                assertTrue(requestMayHaveBeenProcessed);
+                settled.set(actual);
+            }
+            @Override public long remaining() { return 16_384L - Math.max(0, settled.get()); }
+        };
+
+        AgentLoopEngine.Result result = engine(new ToolRegistry()).run(
+                config(5), "token budget", NEVER, null, null, budget);
+
+        assertEquals("budgeted", result.text);
+        assertEquals(1024, new JSONObject(requests.get(0)).getInt("max_tokens"));
+        assertEquals(1024, reserved.get());
+        assertEquals(23, settled.get());
+    }
+
+    @Test
+    public void exhaustedOutputTokenBudgetDoesNotSendAnotherModelRequest() throws Exception {
+        AgentLoopEngine.TokenBudgetController budget = new AgentLoopEngine.TokenBudgetController() {
+            @Override public int reserve(int requestedTokens) { fail("reserve must not occur when no budget remains"); return 0; }
+            @Override public void settle(int amount, int actual, boolean usageReported,
+                                         boolean requestMayHaveBeenProcessed) { fail("no request to settle"); }
+            @Override public long remaining() { return 0L; }
+        };
+
+        AgentLoopEngine.Result result = engine(new ToolRegistry()).run(
+                config(5), "exhausted budget", NEVER, null, null, budget);
+
+        assertEquals(0, requests.size());
+        assertTrue(result.text.contains("Лимит выходных токенов исчерпан"));
+        assertEquals("", result.error);
+    }
+
+    @Test
     public void cancellationStopsBeforeFirstRequest() throws Exception {
         ToolRegistry registry = new ToolRegistry();
         AgentLoopEngine.Result result = engine(registry).run(config(5), "x", new ChatCompletionsClient.Cancellation() {
@@ -358,6 +406,15 @@ public class AgentLoopEngineTest {
     private JSONObject lastMessage(int requestIndex) throws Exception {
         JSONArray messages = new JSONObject(requests.get(requestIndex)).getJSONArray("messages");
         return messages.getJSONObject(messages.length() - 1);
+    }
+
+    private static String finalAnswerWithUsage(String text, JSONObject usage) throws Exception {
+        JSONObject message = new JSONObject();
+        message.put("role", "assistant");
+        message.put("content", text);
+        JSONObject response = new JSONObject(wrap(message, "stop"));
+        response.put("usage", usage);
+        return response.toString();
     }
 
     private static String finalAnswer(String text) throws Exception {

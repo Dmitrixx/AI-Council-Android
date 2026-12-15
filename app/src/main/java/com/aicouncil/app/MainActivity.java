@@ -110,16 +110,18 @@ public class MainActivity extends Activity {
     private Button runButton, stopButton;
     private volatile boolean cancelRequested = false;
     private boolean returnToComposeAfterTask = false;
-    private final ExecutorService pool = Executors.newFixedThreadPool(6);
-    private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
+    private final ExecutorService pool = AppExecutors.background();
+    private final ExecutorService councilWorkers = AppExecutors.council();
+    private final ExecutorService searchWorkers = AppExecutors.search();
+    private final ExecutorService ioPool = AppExecutors.io();
     private SharedPreferences prefs;
     private LocalDataStore dataStore;
     private OcrModelManager ocrModelManager;
     private OcrDocumentProcessor ocrDocumentProcessor;
     private final ChatCompletionsClient chatClient = new ChatCompletionsClient();
-    private final WebSearchService webSearchService = new WebSearchService(pool, new WebSearchClient(), new WebPageFetchClient());
+    private final WebSearchService webSearchService = new WebSearchService(searchWorkers, new WebSearchClient(), new WebPageFetchClient());
     private final ProviderModelsClient providerModelsClient = new ProviderModelsClient();
-    private final CouncilExecutionEngine executionEngine = new CouncilExecutionEngine(pool);
+    private final CouncilExecutionEngine executionEngine = new CouncilExecutionEngine(councilWorkers);
     private final TextView[] streamingExpertText = new TextView[4];
     private final StringBuilder[] streamingExpertBuffers = {new StringBuilder(), new StringBuilder(), new StringBuilder(), new StringBuilder()};
     private final long[] streamingExpertDurationMs = new long[4];
@@ -1241,7 +1243,21 @@ public class MainActivity extends Activity {
         ocrCancelRequested = true;
         if (ocrModelManager != null) ocrModelManager.cancelActiveDownload();
         if (ocrDownloadDialog != null) { try { ocrDownloadDialog.dismiss(); } catch (Exception ignored) { } ocrDownloadDialog = null; }
-        pool.shutdownNow(); ioPool.shutdownNow();
+        pool.shutdownNow(); councilWorkers.shutdownNow(); searchWorkers.shutdownNow(); ioPool.shutdownNow();
+        if (dataStore != null) {
+            final LocalDataStore storeToClose = dataStore;
+            Thread cleanup = new Thread(() -> {
+                try {
+                    pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                    councilWorkers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                    searchWorkers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                    ioPool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                    storeToClose.close();
+                } catch (Exception ignored) { }
+            }, "aicouncil-store-close");
+            cleanup.setDaemon(true);
+            cleanup.start();
+        }
         super.onDestroy();
     }
 
@@ -2950,7 +2966,18 @@ public class MainActivity extends Activity {
         if ((mode == 1 || mode == 3) && (!configured(3) || (freeOnly.isChecked() && !providerFree[3].isChecked()))) { setStatus(freeOnly.isChecked() ? "Для выбранного режима нужен ИИ №4, отмеченный как бесплатный." : "Для этого режима настройте ИИ №4 — координатора (для облачного API нужен ключ).", RED); return; }
         if (selectedMode == 4) setStatus("Автовыбор: " + MODES[mode] + (adaptedRoute ? " · по " + routeEvidenceCount + " вашим оценкам" : "") + (freeOnly.isChecked() ? " · только отмеченные бесплатными" : "") + (localOnlyMode != null && localOnlyMode.isChecked() ? " · локальные модели" : ""), TEAL);
         final String[] urls = new String[4], models = new String[4], keys = new String[4], roleInstructions = new String[4];
-        try { for (int i=0;i<4;i++) { urls[i]=endpoint[i].getText().toString().trim(); models[i]=model[i].getText().toString().trim(); keys[i]=decrypt(prefs.getString("key"+i, "")); roleInstructions[i]=ExpertRolePolicy.sanitizeRole(expertRole[i].getText().toString()); } }
+        try { for (int i=0;i<4;i++) { urls[i]=endpoint[i].getText().toString().trim(); models[i]=model[i].getText().toString().trim(); keys[i]=decrypt(prefs.getString("key"+i, "")); roleInstructions[i]=ExpertRolePolicy.sanitizeRole(expertRole[i].getText().toString());
+                String temporaryTeamRole = getIntent() == null ? "" : getIntent().getStringExtra("agentos_team_role_" + i);
+                if (temporaryTeamRole != null && !temporaryTeamRole.trim().isEmpty()) {
+                    String teamRole = temporaryTeamRole.trim();
+                    int availableConfiguredChars = Math.max(0, 3600 - teamRole.length() - 2);
+                    String configuredRole = roleInstructions[i];
+                    if (configuredRole.length() > availableConfiguredChars) {
+                        configuredRole = configuredRole.substring(0, availableConfiguredChars);
+                    }
+                    roleInstructions[i] = ExpertRolePolicy.sanitizeRole(
+                            configuredRole + (configuredRole.isEmpty() ? "" : "\n\n") + teamRole);
+                } } }
         catch (Exception e) { setStatus("Ошибка чтения зашифрованных ключей. Введите их заново.", RED); return; }
         ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(prompt.getWindowToken(), 0);
         cancelRequested = false;
