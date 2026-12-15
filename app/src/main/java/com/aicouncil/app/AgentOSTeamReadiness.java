@@ -52,13 +52,23 @@ public final class AgentOSTeamReadiness {
             if (!invalidSlots.isEmpty()) reasons.add("Недопустимые URL: " + format(invalidSlots));
             if (!notFreeSlots.isEmpty()) reasons.add("Не отмечены бесплатными: " + format(notFreeSlots));
             if (!nonLocalSlots.isEmpty()) reasons.add("Не локальные для Local Only: " + format(nonLocalSlots));
-            return String.join(" · ", reasons);
+            return join(reasons, " · ");
         }
 
         private static String format(List<Integer> zeroBased) {
             List<String> labels = new ArrayList<>();
             for (Integer slot : zeroBased) labels.add("ИИ №" + (slot + 1));
-            return String.join(", ", labels);
+            return join(labels, ", ");
+        }
+
+        /** Avoid String.join(): Android added it only at API 26 while this app supports API 23. */
+        private static String join(List<String> values, String delimiter) {
+            StringBuilder result = new StringBuilder();
+            for (String value : values) {
+                if (result.length() > 0) result.append(delimiter);
+                result.append(value);
+            }
+            return result.toString();
         }
     }
 
