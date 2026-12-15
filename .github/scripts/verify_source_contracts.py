@@ -17,8 +17,8 @@ def main() -> int:
     chat = CHAT.read_text(encoding="utf-8")
     gradle = GRADLE.read_text(encoding="utf-8")
 
-    gradle_version = re.search(r"versionName\\s+'([^']+)'", gradle)
-    app_version = re.search(r'APP_VERSION\\s*=\\s*"([^"]+)"', activity)
+    gradle_version = re.search(r"versionName\s+'([^']+)'", gradle)
+    app_version = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', activity)
     if not gradle_version or not app_version or gradle_version.group(1) != app_version.group(1):
         raise SystemExit("MainActivity APP_VERSION must match app/build.gradle versionName")
 

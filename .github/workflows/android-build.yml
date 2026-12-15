@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           for file in app/src/main/java/com/aicouncil/app/DocumentTextExtractor.java app/src/main/java/com/aicouncil/app/ocr/OcrDocumentProcessor.java; do
             test -f "$file"
-            if grep -Eq '^[[:space:]]*import[[:space:]]+org\\.apache\\.pdfbox' "$file"; then
+            if grep -Eq '^[[:space:]]*import[[:space:]]+org\.apache\.pdfbox' "$file"; then
               echo "::error::Legacy org.apache.pdfbox import remains in $file"
               exit 1
             fi
