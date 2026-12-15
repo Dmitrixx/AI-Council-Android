@@ -110,16 +110,18 @@ public class MainActivity extends Activity {
     private Button runButton, stopButton;
     private volatile boolean cancelRequested = false;
     private boolean returnToComposeAfterTask = false;
-    private final ExecutorService pool = Executors.newFixedThreadPool(6);
-    private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
+    private final ExecutorService pool = AppExecutors.background();
+    private final ExecutorService councilWorkers = AppExecutors.council();
+    private final ExecutorService searchWorkers = AppExecutors.search();
+    private final ExecutorService ioPool = AppExecutors.io();
     private SharedPreferences prefs;
     private LocalDataStore dataStore;
     private OcrModelManager ocrModelManager;
     private OcrDocumentProcessor ocrDocumentProcessor;
     private final ChatCompletionsClient chatClient = new ChatCompletionsClient();
-    private final WebSearchService webSearchService = new WebSearchService(pool, new WebSearchClient(), new WebPageFetchClient());
+    private final WebSearchService webSearchService = new WebSearchService(searchWorkers, new WebSearchClient(), new WebPageFetchClient());
     private final ProviderModelsClient providerModelsClient = new ProviderModelsClient();
-    private final CouncilExecutionEngine executionEngine = new CouncilExecutionEngine(pool);
+    private final CouncilExecutionEngine executionEngine = new CouncilExecutionEngine(councilWorkers);
     private final TextView[] streamingExpertText = new TextView[4];
     private final StringBuilder[] streamingExpertBuffers = {new StringBuilder(), new StringBuilder(), new StringBuilder(), new StringBuilder()};
     private final long[] streamingExpertDurationMs = new long[4];
@@ -1241,7 +1243,21 @@ public class MainActivity extends Activity {
         ocrCancelRequested = true;
         if (ocrModelManager != null) ocrModelManager.cancelActiveDownload();
         if (ocrDownloadDialog != null) { try { ocrDownloadDialog.dismiss(); } catch (Exception ignored) { } ocrDownloadDialog = null; }
-        pool.shutdownNow(); ioPool.shutdownNow();
+        pool.shutdownNow(); councilWorkers.shutdownNow(); searchWorkers.shutdownNow(); ioPool.shutdownNow();
+        if (dataStore != null) {
+            final LocalDataStore storeToClose = dataStore;
+            Thread cleanup = new Thread(() -> {
+                try {
+                    pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                    councilWorkers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                    searchWorkers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                    ioPool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                    storeToClose.close();
+                } catch (Exception ignored) { }
+            }, "aicouncil-store-close");
+            cleanup.setDaemon(true);
+            cleanup.start();
+        }
         super.onDestroy();
     }
 
