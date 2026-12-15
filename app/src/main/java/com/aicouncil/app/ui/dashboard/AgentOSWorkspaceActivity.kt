@@ -151,7 +151,13 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
         workspaceResumeListener?.invoke()
     }
 
-    fun runCouncil(task: String, mode: Int, taskId: String = "", web: Boolean = true) {
+    fun runCouncil(
+        task: String,
+        mode: Int,
+        taskId: String = "",
+        web: Boolean = true,
+        teamPreset: AgentOSTeamPreset? = null
+    ) {
         if (task.isBlank()) {
             Toast.makeText(this, "Сначала укажите задачу", Toast.LENGTH_SHORT).show()
             return
@@ -167,6 +173,9 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             putExtra("workspace_return_to_compose", true)
             putExtra("agentos_managed_run", true)
             putExtra("agentos_task_id", effectiveTaskId)
+            teamPreset?.roles?.forEach { role ->
+                putExtra("agentos_team_role_${role.providerSlot - 1}", teamPreset.buildRoleOverride(role.providerSlot))
+            }
         }
         startWithDurableRun(task, effectiveTaskId, "multi_agent_review", "legacy-council", intent)
     }
@@ -674,7 +683,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
             val preset = selectedTeam
             selectedTeam = null
             if (preset != null) {
-                activity.runCouncil(preset.buildPrompt(task), preset.mode, web = preset.webSearch)
+                activity.runCouncil(preset.buildPrompt(task), preset.mode, web = preset.webSearch, teamPreset = preset)
             }
         }
     )
