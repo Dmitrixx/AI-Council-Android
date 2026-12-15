@@ -27,7 +27,8 @@ public final class AgentOSRunEntity {
     @NonNull public String error = "";
     public int attempt = 1;
     @ColumnInfo(name = "max_steps") public int maxSteps = 8;
-    @ColumnInfo(name = "token_budget") public long tokenBudget = 0L;
+    @ColumnInfo(name = "token_budget") public long tokenBudget = AgentOSRunBudgetPolicy.DEFAULT_TOTAL_OUTPUT_TOKENS;
+    @ColumnInfo(name = "token_budget_spent", defaultValue = "0") public long tokenBudgetSpent = 0L;
     @ColumnInfo(name = "created_at") public long createdAt = 0L;
     @ColumnInfo(name = "updated_at") public long updatedAt = 0L;
     @ColumnInfo(name = "started_at") public long startedAt = 0L;

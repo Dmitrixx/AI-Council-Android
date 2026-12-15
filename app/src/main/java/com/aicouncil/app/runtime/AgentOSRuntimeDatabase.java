@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
                 AgentOSRunStepEntity.class,
                 AgentOSRuntimeEventEntity.class
         },
-        version = 2,
+        version = 3,
         exportSchema = false
 )
 public abstract class AgentOSRuntimeDatabase extends RoomDatabase {
@@ -28,6 +28,13 @@ public abstract class AgentOSRuntimeDatabase extends RoomDatabase {
         @Override
         public void migrate(SupportSQLiteDatabase database) {
             database.execSQL("ALTER TABLE agentos_runs ADD COLUMN conversation_json TEXT NOT NULL DEFAULT ''");
+        }
+    };
+    public static final Migration MIGRATION_2_3 = new Migration(2, 3) {
+        @Override
+        public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE agentos_runs ADD COLUMN token_budget_spent INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("UPDATE agentos_runs SET token_budget = " + AgentOSRunBudgetPolicy.DEFAULT_TOTAL_OUTPUT_TOKENS + " WHERE token_budget <= 0");
         }
     };
     private static volatile AgentOSRuntimeDatabase instance;
@@ -42,7 +49,7 @@ public abstract class AgentOSRuntimeDatabase extends RoomDatabase {
                             context.getApplicationContext(),
                             AgentOSRuntimeDatabase.class,
                             DATABASE_NAME
-                    ).addMigrations(MIGRATION_1_2).build();
+                    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build();
                 }
             }
         }
@@ -55,6 +62,6 @@ public abstract class AgentOSRuntimeDatabase extends RoomDatabase {
                 context.getApplicationContext(),
                 AgentOSRuntimeDatabase.class,
                 name
-        ).addMigrations(MIGRATION_1_2).allowMainThreadQueries().build();
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).allowMainThreadQueries().build();
     }
 }
