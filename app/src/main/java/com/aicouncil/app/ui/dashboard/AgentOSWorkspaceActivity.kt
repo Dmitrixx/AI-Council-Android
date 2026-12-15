@@ -151,7 +151,7 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
         workspaceResumeListener?.invoke()
     }
 
-    fun runCouncil(
+    internal fun runCouncil(
         task: String,
         mode: Int,
         taskId: String = "",
