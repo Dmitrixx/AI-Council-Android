@@ -1,3 +1,11 @@
+# 5.0.0-alpha.1 — durable background-token budget and local endpoint privacy
+
+- Background AgentOS requests use the shared local-endpoint authorization policy; saved API keys are not sent to local Ollama/LM Studio endpoints.
+- Each background run has a durable output-token budget (16,384 by default, capped at 65,536). Room tracks reservations and settled usage across process restarts.
+- Model requests include a bounded `max_tokens`; providers that explicitly reject it may be retried once with `max_completion_tokens`.
+- Reported `completion_tokens` or `output_tokens` replace the reservation. If usage is absent and a request may have reached the provider, the reservation is retained conservatively.
+- This budget limits generated tokens, not input tokens, external search-provider charges, or fiat currency cost.
+
 # 5.0.0-alpha.1 — усиление фоновой безопасности и воспроизводимости сборки
 
 - Фоновый AgentOS Worker применяет FreeOnly и LocalOnly к реально выбранному AI endpoint до отправки запроса.

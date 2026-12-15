@@ -113,6 +113,52 @@ public class AgentChatClientTest {
     }
 
     @Test
+    public void reportsCompletionTokenUsageWhenProviderReturnsIt() throws Exception {
+        JSONObject usage = new JSONObject();
+        usage.put("prompt_tokens", 12);
+        usage.put("completion_tokens", 37);
+        JSONObject response = responseWithUsage(usage);
+        enqueue(200, response.toString());
+
+        AgentChatClient.Reply reply = new AgentChatClient().chat(endpoint, body(), "m", "", false, NEVER);
+
+        assertTrue(reply.usageReported);
+        assertEquals(37, reply.completionTokens);
+        assertTrue(reply.requestMayHaveBeenProcessed);
+    }
+
+    @Test
+    public void retriesWithMaxCompletionTokensWhenProviderRejectsMaxTokens() throws Exception {
+        JSONObject error = new JSONObject();
+        error.put("error", new JSONObject().put("message", "max_tokens is not supported; use max_completion_tokens"));
+        enqueue(400, error.toString());
+        enqueue(200, OK_BODY);
+        JSONObject request = body();
+        request.put("max_tokens", 256);
+
+        AgentChatClient.Reply reply = new AgentChatClient().chat(endpoint, request, "m", "", false, NEVER);
+
+        assertNotNull(reply.message);
+        assertEquals(2, bodies.size());
+        assertEquals(256, new JSONObject(bodies.get(0)).getInt("max_tokens"));
+        assertFalse(new JSONObject(bodies.get(1)).has("max_tokens"));
+        assertEquals(256, new JSONObject(bodies.get(1)).getInt("max_completion_tokens"));
+    }
+
+    @Test
+    public void doesNotRetryServerErrorsThatMayHaveConsumedTokens() throws Exception {
+        JSONObject error = new JSONObject();
+        error.put("error", new JSONObject().put("message", "temporary failure"));
+        enqueue(500, error.toString());
+
+        AgentChatClient.Reply reply = new AgentChatClient().chat(endpoint, body(), "m", "", false, NEVER);
+
+        assertFalse(reply.error.isEmpty());
+        assertTrue(reply.requestMayHaveBeenProcessed);
+        assertEquals(1, bodies.size());
+    }
+
+    @Test
     public void cancelledBeforeSendReturnsCancelled() throws Exception {
         AgentChatClient.Reply reply = new AgentChatClient().chat(endpoint, body(), "m", "", false,
                 new ChatCompletionsClient.Cancellation() {
@@ -127,6 +173,20 @@ public class AgentChatClientTest {
 
     private void enqueue(int status, String json) {
         synchronized (script) { script.add(new Object[]{status, json}); }
+    }
+
+    private static JSONObject responseWithUsage(JSONObject usage) throws Exception {
+        JSONObject message = new JSONObject();
+        message.put("role", "assistant");
+        message.put("content", "pong");
+        JSONObject choice = new JSONObject();
+        choice.put("message", message);
+        choice.put("finish_reason", "stop");
+        JSONArray choices = new JSONArray().put(choice);
+        JSONObject response = new JSONObject();
+        response.put("choices", choices);
+        response.put("usage", usage);
+        return response;
     }
 
     private static JSONObject body() throws Exception {

@@ -28,12 +28,24 @@ public final class AgentChatClient {
         public final String finishReason;
         public final String error;
         public final boolean cancelled;
+        public final int completionTokens;
+        public final boolean usageReported;
+        /** True when a provider may have processed and charged the request. */
+        public final boolean requestMayHaveBeenProcessed;
 
         Reply(JSONObject message, String finishReason, String error, boolean cancelled) {
+            this(message, finishReason, error, cancelled, 0, false, false);
+        }
+
+        Reply(JSONObject message, String finishReason, String error, boolean cancelled,
+              int completionTokens, boolean usageReported, boolean requestMayHaveBeenProcessed) {
             this.message = message;
             this.finishReason = finishReason == null ? "" : finishReason;
             this.error = error == null ? "" : error;
             this.cancelled = cancelled;
+            this.completionTokens = Math.max(0, completionTokens);
+            this.usageReported = usageReported;
+            this.requestMayHaveBeenProcessed = requestMayHaveBeenProcessed;
         }
     }
 
@@ -76,35 +88,76 @@ public final class AgentChatClient {
             activeCalls.add(call);
             try (okhttp3.Response response = call.execute()) {
                 String raw = readLimited(response.body(), MAX_RESPONSE_BYTES);
-                if (isCancelled(cancellation)) return new Reply(null, "", "", true);
                 if (!response.isSuccessful()) {
                     int code = response.code();
-                    if ((code == 429 || (code >= 500 && code <= 599)) && retry < 2) {
+                    if (code == 400 && canFallbackMaxCompletionTokens(raw, body)) {
+                        try {
+                            int maxTokens = body.optInt("max_tokens", 0);
+                            body.remove("max_tokens");
+                            body.put("max_completion_tokens", maxTokens);
+                            continue;
+                        } catch (Exception invalidFallback) {
+                            return new Reply(null, "", "Ошибка запроса: не удалось подготовить совместимый лимит токенов.", false);
+                        }
+                    }
+                    // A 429 is a refusal before generation; a 5xx may have happened after generation.
+                    if (code == 429 && retry < 2) {
                         retry++;
                         if (!sleepBeforeRetry(retry, cancellation)) return new Reply(null, "", "", true);
                         continue;
                     }
-                    return new Reply(null, "", ProviderErrorFormatter.formatHttpError(code, raw, model, apiKey), false);
+                    boolean mayHaveBeenProcessed = code >= 500 && code <= 599;
+                    return new Reply(null, "", ProviderErrorFormatter.formatHttpError(code, raw, model, apiKey),
+                            false, 0, false, mayHaveBeenProcessed);
                 }
                 JSONObject json = new JSONObject(raw);
+                int completionTokens = reportedCompletionTokens(json);
+                boolean usageReported = completionTokens >= 0;
+                if (isCancelled(cancellation)) {
+                    return new Reply(null, "", "", true, Math.max(0, completionTokens), usageReported, true);
+                }
                 JSONArray choices = json.optJSONArray("choices");
                 JSONObject choice = choices == null ? null : choices.optJSONObject(0);
                 JSONObject message = choice == null ? null : choice.optJSONObject("message");
                 if (message == null) {
-                    return new Reply(null, "", "Ошибка API: в ответе нет сообщения ассистента.", false);
+                    return new Reply(null, "", "Ошибка API: в ответе нет сообщения ассистента.",
+                            false, Math.max(0, completionTokens), usageReported, true);
                 }
-                return new Reply(message, choice.optString("finish_reason", ""), "", false);
+                return new Reply(message, choice.optString("finish_reason", ""), "", false,
+                        Math.max(0, completionTokens), usageReported, true);
             } catch (IOException io) {
-                if (isCancelled(cancellation) || call.isCanceled()) return new Reply(null, "", "", true);
+                // The request was sent to OkHttp; conservatively hold its reservation.
+                if (isCancelled(cancellation) || call.isCanceled()) {
+                    return new Reply(null, "", "", true, 0, false, true);
+                }
                 return new Reply(null, "", "Ошибка запроса: " + io.getClass().getSimpleName()
                         + (io.getMessage() == null ? "" : " — " + SecretRedactor.redact(io.getMessage(), apiKey))
-                        + "\nПроверьте подключение и доступность модели.", false);
+                        + "\nПроверьте подключение и доступность модели.", false, 0, false, true);
             } catch (Exception parse) {
-                return new Reply(null, "", "Ошибка API: не удалось разобрать ответ провайдера.", false);
+                return new Reply(null, "", "Ошибка API: не удалось разобрать ответ провайдера.",
+                        false, 0, false, true);
             } finally {
                 activeCalls.remove(call);
             }
         }
+    }
+
+    private static boolean canFallbackMaxCompletionTokens(String raw, JSONObject body) {
+        if (body == null || !body.has("max_tokens") || raw == null) return false;
+        String message = raw.toLowerCase(java.util.Locale.ROOT);
+        return message.contains("max_tokens")
+                && (message.contains("not supported") || message.contains("unsupported")
+                || message.contains("unrecognized") || message.contains("unknown parameter")
+                || message.contains("use max_completion_tokens") || message.contains("max_completion_tokens"));
+    }
+
+    private static int reportedCompletionTokens(JSONObject response) {
+        JSONObject usage = response == null ? null : response.optJSONObject("usage");
+        if (usage == null) return -1;
+        Object raw = usage.has("completion_tokens") ? usage.opt("completion_tokens") : usage.opt("output_tokens");
+        if (!(raw instanceof Number)) return -1;
+        long value = ((Number) raw).longValue();
+        return value < 0L || value > Integer.MAX_VALUE ? -1 : (int) value;
     }
 
     public void cancelAll() {
