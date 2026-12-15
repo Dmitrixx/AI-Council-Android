@@ -58,19 +58,52 @@ public final class AgentOSAgentScheduler {
         final String id = taskId.trim();
         return AgentOSRuntimeExecutor.submit(() -> {
             AgentOSRuntimeRepository repository = new AgentOSRuntimeRepository(app);
+            AgentOSRunEntity latestBackgroundRun = null;
             for (AgentOSRunEntity run : repository.getRunsForTask(id)) {
-                if ("multi_agent_review".equals(run.agentId)) continue;
-                RunStateMachine.Status status;
-                try { status = RunStateMachine.Status.valueOf(run.status); }
-                catch (Exception ignored) { continue; }
-                if (status == RunStateMachine.Status.PAUSED
-                        || !RunStateMachine.canTransition(status, RunStateMachine.Status.PAUSED)) continue;
-                WorkManager.getInstance(app).cancelUniqueWork(UNIQUE_PREFIX + run.id);
-                repository.transitionRun(run.id, RunStateMachine.Status.PAUSED);
-                repository.recordEvent(run.id, "", "BACKGROUND_WORK_PAUSED",
-                        "{\"reason\":\"Paused from AgentOS Tasks\"}");
+                if (!"multi_agent_review".equals(run.agentId)) {
+                    latestBackgroundRun = run;
+                    break;
+                }
             }
-            AgentOSWorkspaceStore.pauseAgentRun(app, id, "Paused from AgentOS Tasks");
+
+            if (latestBackgroundRun == null) {
+                // A task can be paused before it has ever been dispatched to a Worker.
+                AgentOSWorkspaceStore.pauseAgentRun(app, id, "Paused from AgentOS Tasks");
+                return;
+            }
+
+            RunStateMachine.Status status;
+            try {
+                status = RunStateMachine.Status.valueOf(latestBackgroundRun.status);
+            } catch (Exception invalidState) {
+                return;
+            }
+
+            if (status == RunStateMachine.Status.PAUSED) {
+                AgentOSWorkspaceStore.pauseAgentRun(app, id, "Paused from AgentOS Tasks");
+                return;
+            }
+
+            if (RunStateMachine.canTransition(status, RunStateMachine.Status.PAUSED)) {
+                WorkManager.getInstance(app).cancelUniqueWork(UNIQUE_PREFIX + latestBackgroundRun.id);
+                repository.transitionRun(latestBackgroundRun.id, RunStateMachine.Status.PAUSED);
+                repository.recordEvent(latestBackgroundRun.id, "", "BACKGROUND_WORK_PAUSED",
+                        "{\\"reason\\":\\"Paused from AgentOS Tasks\\"}");
+                AgentOSWorkspaceStore.pauseAgentRun(app, id, "Paused from AgentOS Tasks");
+                return;
+            }
+
+            // The latest durable attempt is already terminal. Restore the authoritative status
+            // rather than allowing a late UI pause click to overwrite a completed result.
+            if (status == RunStateMachine.Status.COMPLETED) {
+                AgentOSWorkspaceStore.updateTaskResult(app, id, "Completed", latestBackgroundRun.result);
+            } else if (status == RunStateMachine.Status.FAILED
+                    || status == RunStateMachine.Status.TIMED_OUT) {
+                AgentOSWorkspaceStore.updateTaskResult(app, id, "Failed", latestBackgroundRun.error);
+            } else if (status == RunStateMachine.Status.INTERRUPTED
+                    || status == RunStateMachine.Status.CANCELLED) {
+                AgentOSWorkspaceStore.updateTaskResult(app, id, "Paused", latestBackgroundRun.error);
+            }
         });
     }
 
@@ -89,8 +122,9 @@ public final class AgentOSAgentScheduler {
                 break;
             }
             if (candidate != null && enqueue(app, candidate.id)) {
+                AgentOSWorkspaceStore.queueAgentRun(app, id);
                 repository.recordEvent(candidate.id, "", "BACKGROUND_WORK_RESUMED",
-                        "{\"source\":\"AgentOS Tasks\"}");
+                        "{\\"source\\":\\"AgentOS Tasks\\"}");
             }
         });
     }
