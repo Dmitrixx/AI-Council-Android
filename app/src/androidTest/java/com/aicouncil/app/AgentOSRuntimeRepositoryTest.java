@@ -102,6 +102,34 @@ public class AgentOSRuntimeRepositoryTest {
     }
 
     @Test
+    public void pausedToolCheckpointCanResumeWithSameIdempotencyKey() {
+        Context context = ApplicationProvider.getApplicationContext();
+        String dbName = "agentos-runtime-step-resume-test.db";
+        context.deleteDatabase(dbName);
+
+        AgentOSRuntimeRepository repository = new AgentOSRuntimeRepository(context, dbName);
+        AgentOSRunEntity run = repository.createRun(
+                "task-step-resume", "Step resume test", "", "general", "", "", "{}", 4, 0L);
+        repository.transitionRun(run.id, RunStateMachine.Status.PLANNING);
+        repository.transitionRun(run.id, RunStateMachine.Status.RUNNING);
+
+        AgentOSRunStepEntity first = repository.beginStep(
+                run.id, 1, "READ_ONLY_TOOL", "web_search", "stable-step-key", "{\\"query\\":\\"same\\"}");
+        repository.pauseStep(run.id, "stable-step-key", "worker stopped");
+        assertEquals("PAUSED", repository.getStep(run.id, "stable-step-key").status);
+
+        AgentOSRunStepEntity resumed = repository.beginStep(
+                run.id, 1, "READ_ONLY_TOOL", "web_search", "stable-step-key", "{\\"query\\":\\"same\\"}");
+        assertEquals(first.id, resumed.id);
+        assertEquals("RUNNING", resumed.status);
+        repository.completeStep(run.id, "stable-step-key", "{\\"text\\":\\"cached result\\"}", "");
+        assertEquals("COMPLETED", repository.getStep(run.id, "stable-step-key").status);
+
+        repository.close();
+        context.deleteDatabase(dbName);
+    }
+
+    @Test
     public void waitingApprovalCannotStartAnotherToolStep() {
         Context context = ApplicationProvider.getApplicationContext();
         String dbName = "agentos-runtime-approval-test.db";
