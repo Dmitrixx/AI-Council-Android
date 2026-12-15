@@ -394,11 +394,20 @@ public final class AgentOSAgentWorker extends Worker {
 
             try {
                 String output = delegate.execute(arguments, cancellation);
+                String storedOutput = output == null ? "" : output;
+                if (storedOutput.length() > 9000) {
+                    storedOutput = storedOutput.substring(0, 9000) + "\\n…[stored checkpoint truncated]";
+                }
                 repository.completeStep(runId, key,
-                        new JSONObject().put("text", output == null ? "" : output).toString(), "");
+                        new JSONObject().put("text", storedOutput).toString(), "");
                 return output == null ? "" : output;
             } catch (Exception error) {
-                repository.completeStep(runId, key, "{}", error.getClass().getSimpleName());
+                if ((cancellation != null && cancellation.isCancelled())
+                        || Thread.currentThread().isInterrupted()) {
+                    repository.pauseStep(runId, key, "Tool call interrupted; retry on resume");
+                } else {
+                    repository.completeStep(runId, key, "{}", error.getClass().getSimpleName());
+                }
                 throw error;
             }
         }
