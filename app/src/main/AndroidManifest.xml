@@ -1,8 +1,11 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application
         android:allowBackup="false"
-        android:label="AI Council"
+        android:label="AgentOS"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
@@ -10,18 +13,18 @@
 
         <activity
             android:name=".ui.dashboard.ComposeDashboardActivity"
-            android:exported="true">
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.dashboard.AgentOSWorkspaceActivity"
+            android:exported="true"
+            android:label="AgentOS"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name=".ui.dashboard.AgentOSWorkspaceActivity"
-            android:exported="false"
-            android:label="AgentOS Workspace"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
         <activity
             android:name=".MainActivity"
@@ -33,5 +36,9 @@
             android:exported="false"
             android:label="AI Council Агент"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 </manifest>

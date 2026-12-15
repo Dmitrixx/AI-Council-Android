@@ -18,6 +18,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import com.aicouncil.app.ocr.OcrDocumentProcessor;
 import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
+import com.aicouncil.app.runtime.AgentOSRuntimeRepository;
+import com.aicouncil.app.runtime.RunStateMachine;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
@@ -39,7 +41,7 @@ public class MainActivity extends Activity {
     private Spinner themeSpinner;
     private static final String KEY_ALIAS = "AICouncilKeyV4";
     private static final String LEARNING_PROFILE_KEY = "adaptive_learning_profile_v1";
-    private static final String APP_VERSION = "4.4.2";
+    private static final String APP_VERSION = "5.0.0-alpha.1";
     private static final int REQUEST_SAVE_TEXT = 1401;
     private static final int REQUEST_SAVE_BACKUP = 1402;
     private static final int REQUEST_SAVE_MARKDOWN = 1408;
@@ -133,6 +135,8 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        returnToComposeAfterTask = getIntent() != null
+                && getIntent().getBooleanExtra("workspace_return_to_compose", false);
         ocrModelManager = new OcrModelManager(getFilesDir());
         ocrDocumentProcessor = new OcrDocumentProcessor(getApplicationContext(), ocrModelManager);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
@@ -517,9 +521,9 @@ public class MainActivity extends Activity {
         LinearLayout hero = row(); hero.setGravity(Gravity.CENTER_VERTICAL); hero.setPadding(dp(2), dp(8), dp(2), dp(12));
         ImageView brandMark = new ImageView(this); brandMark.setImageResource(R.drawable.ic_council_mark); brandMark.setScaleType(ImageView.ScaleType.CENTER_INSIDE); brandMark.setPadding(dp(7), dp(7), dp(7), dp(7)); brandMark.setBackground(gradient(Color.rgb(26, 49, 54), Color.rgb(23, 34, 49), 15, Color.rgb(49, 88, 90))); brandMark.setContentDescription("Логотип AI Council"); elevate(brandMark, 2); hero.addView(brandMark, lp(46, 46));
         LinearLayout brand = column(); LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(0, -2, 1); brandParams.leftMargin = dp(11); hero.addView(brand, brandParams);
-        TextView eyebrow = text("AI COUNCIL  ·  МУЛЬТИАГЕНТНЫЙ ИИ", 10, TEAL, true); eyebrow.setLetterSpacing(0.14f); brand.addView(eyebrow);
-        TextView logo = text("Ваш ИИ-штаб", 28, TEXT, true); logo.setLetterSpacing(-0.03f); LinearLayout.LayoutParams logoP=lp(-1,-2); logoP.topMargin=dp(3); brand.addView(logo,logoP);
-        brand.addView(text("Несколько экспертов. Один обоснованный вывод  ·  " + APP_VERSION, 12, MUTED, false), withTop(lp(-1,-2), 3));
+        TextView eyebrow = text(returnToComposeAfterTask ? "AGENTOS · ВЫПОЛНЕНИЕ ЗАДАЧИ" : "AI COUNCIL  ·  МУЛЬТИАГЕНТНЫЙ ИИ", 10, TEAL, true); eyebrow.setLetterSpacing(0.14f); brand.addView(eyebrow);
+        TextView logo = text(returnToComposeAfterTask ? "Выполнение задачи" : "Ваш ИИ-штаб", 28, TEXT, true); logo.setLetterSpacing(-0.03f); LinearLayout.LayoutParams logoP=lp(-1,-2); logoP.topMargin=dp(3); brand.addView(logo,logoP);
+        brand.addView(text(returnToComposeAfterTask ? "Эксперты анализируют задачу · результат вернётся в AgentOS" : "Несколько экспертов. Один обоснованный вывод  ·  " + APP_VERSION, 12, MUTED, false), withTop(lp(-1,-2), 3));
         TextView badge = text("● Готова", 12, TEAL, true); headerStatus = badge; badge.setGravity(Gravity.CENTER); badge.setPadding(dp(11), dp(8), dp(11), dp(8)); badge.setBackground(shape(Color.rgb(20, 44, 43), 18, 0)); badge.setContentDescription("AI Council готова принять задачу"); badge.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); hero.addView(badge); workspaceScreen.addView(hero);
 
         LinearLayout taskCard = card(workspaceScreen, 8); taskSection = taskCard;
@@ -924,7 +928,8 @@ public class MainActivity extends Activity {
             });
         }
         LinearLayout.LayoutParams navParams = lp(-1, 64); navParams.leftMargin = dp(12); navParams.rightMargin = dp(12); navParams.topMargin = dp(8); navParams.bottomMargin = dp(8);
-        root.addView(nav, navParams); applyEdgeToEdgeInsets(root); setContentView(root);
+        if (!returnToComposeAfterTask) root.addView(nav, navParams);
+        applyEdgeToEdgeInsets(root); setContentView(root);
         animateEntrance(taskCard, 35);
         saveProject.setOnClickListener(v -> saveCurrentProject());
         projectSearch.addTextChangedListener(new android.text.TextWatcher(){ public void beforeTextChanged(CharSequence s,int st,int c,int a){} public void onTextChanged(CharSequence s,int st,int before,int count){showProjects();} public void afterTextChanged(android.text.Editable e){} });
@@ -1222,8 +1227,16 @@ public class MainActivity extends Activity {
             chatClient.cancelAll();
             webSearchService.cancelAll();
             providerModelsClient.cancelAll();
-            // Do not leave AgentOS's persisted run and Pipeline nodes in Running forever.
-            AgentOSWorkspaceStore.recoverInterruptedRun(this);
+            if (getIntent() != null
+                    && getIntent().getBooleanExtra("agentos_managed_run", false)) {
+                String runId = getIntent().getStringExtra("agentos_run_id");
+                if (runId != null && !runId.trim().isEmpty()) {
+                    AgentOSRuntimeRepository.interruptRunAsync(
+                            this, runId, "Council screen destroyed before execution completed");
+                }
+                // Keep the compatibility queue consistent; the durable Run has its own state.
+                AgentOSWorkspaceStore.recoverInterruptedCouncilRun(this);
+            }
         }
         ocrCancelRequested = true;
         if (ocrModelManager != null) ocrModelManager.cancelActiveDownload();
@@ -2958,6 +2971,9 @@ public class MainActivity extends Activity {
         final boolean agentOsManagedRun = getIntent() != null
                 && getIntent().getBooleanExtra("agentos_managed_run", false);
         final String agentOsTaskId = getIntent() == null ? "" : getIntent().getStringExtra("agentos_task_id");
+        final String agentOsRunId = getIntent() == null ? ""
+                : (getIntent().getStringExtra("agentos_run_id") == null
+                    ? "" : getIntent().getStringExtra("agentos_run_id"));
         final CouncilExecutionEngine.Callbacks executionCallbacks = new CouncilExecutionEngine.Callbacks() {
             @Override public boolean isCancelled() { return cancelRequested; }
             @Override public String callApi(int slot, String url, String modelId, String apiKey, String requestPrompt, String role) {
@@ -3027,6 +3043,14 @@ public class MainActivity extends Activity {
                 if (agentOsManagedRun) {
                     AgentOSWorkspaceStore.finishCouncilRun(
                             MainActivity.this, task, finalResult, hasFailure, resultWasInterrupted);
+                }
+                if (!agentOsRunId.isEmpty()) {
+                    RunStateMachine.Status terminal = resultWasInterrupted
+                            ? RunStateMachine.Status.CANCELLED
+                            : (hasFailure ? RunStateMachine.Status.FAILED : RunStateMachine.Status.COMPLETED);
+                    AgentOSRuntimeRepository.finishRunAsync(
+                            MainActivity.this, agentOsRunId, terminal, finalResult,
+                            hasFailure && !resultWasInterrupted ? finalResult : "");
                 }
                 if (resultWasInterrupted) setStatus("Остановлено пользователем. Частичный результат сохранён.", RED);
                 else setStatus((hasFailure ? "Завершено с предупреждением" : "Готово") + " · " + elapsedSeconds + " сек. · проверьте важные факты", hasFailure ? RED : TEAL);

@@ -21,6 +21,8 @@ on:
       - "CHANGELOG_RU.md"
       - "README_ARCHITECTURE_RU.md"
       - "AGENTOS_USAGE_RU.md"
+      - "AGENTOS_5_ARCHITECTURE_RU.md"
+      - "AGENTOS_5_MIGRATION_PLAN_RU.md"
 permissions:
   contents: write
 
@@ -237,7 +239,7 @@ jobs:
           gradle-version: '9.6.0'
           cache-read-only: false
 
-      - name: JVM unit tests (agent mode)
+      - name: JVM unit tests and Android instrumentation source compilation
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         run: |
@@ -246,8 +248,8 @@ jobs:
           rc=1
           for attempt in 1 2 3 4 5 6; do
             set +e
-            # Run JVM tests only. The Debug APK is intentionally not assembled.
-            gradle --no-daemon --max-workers=2 testDebugUnitTest > "$log" 2>&1
+            # Compile instrumentation sources without assembling/installing the Debug APK.
+            gradle --no-daemon --max-workers=2 testDebugUnitTest compileDebugAndroidTestKotlin compileDebugAndroidTestJavaWithJavac > "$log" 2>&1
             rc=$?
             cat "$log"
             set -e
@@ -282,7 +284,6 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -euo pipefail
           if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" ]]; then
@@ -296,12 +297,9 @@ jobs:
             -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
           echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
           echo "available=true" >> "$GITHUB_OUTPUT"
-          if [[ -n "${RELEASE_TOKEN:-}" ]]; then
-            echo "publish_available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish_available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::RELEASE_TOKEN secret is missing. Signed APK will be retained as a workflow artifact; GitHub Release publication is skipped."
-          fi
+          # The workflow already grants contents: write. Use the scoped GITHUB_TOKEN
+          # for release publication instead of a long-lived personal access token.
+          echo "publish_available=true" >> "$GITHUB_OUTPUT"
 
       - name: Build signed release APK
         if: steps.release_signing.outputs.available == 'true'
@@ -348,7 +346,7 @@ jobs:
         continue-on-error: true
         if: steps.release_signing.outputs.available == 'true' && steps.release_signing.outputs.publish_available == 'true'
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -393,4 +391,4 @@ jobs:
         if: steps.publish_release.outcome == 'failure'
         shell: bash
         run: |
-          echo "::warning::APK build and signing succeeded, but GitHub Release publication was denied or failed. Check RELEASE_TOKEN permissions (Contents: write). Debug and signed APK files remain available as workflow artifacts."
+          echo "::warning::APK build and signing succeeded, but GitHub Release publication was denied or failed. Check that GITHUB_TOKEN has repository Contents: write permission and that workflow permissions allow writes. Signed APK files remain available as workflow artifacts."

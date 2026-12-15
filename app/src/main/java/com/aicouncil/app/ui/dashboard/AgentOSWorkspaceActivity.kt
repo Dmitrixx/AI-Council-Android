@@ -50,13 +50,16 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.aicouncil.app.AgentActivity
+import com.aicouncil.app.AgentOSAgentScheduler
+import com.aicouncil.app.AgentOSSettingsWriter
 import com.aicouncil.app.MainActivity
+import com.aicouncil.app.runtime.AgentOSRuntimeRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -142,9 +145,9 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Clear a persisted Running state after returning from a destroyed execution screen
-        // or after Android has recreated the app process.
-        AgentOSWorkspaceStore.recoverInterruptedRun(this)
+        // Recover only the legacy Council Activity route. WorkManager-owned Agent runs
+        // are allowed to continue while the AgentOS UI is backgrounded.
+        AgentOSWorkspaceStore.recoverInterruptedCouncilRun(this)
         workspaceResumeListener?.invoke()
     }
 
@@ -153,8 +156,9 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             Toast.makeText(this, "Сначала укажите задачу", Toast.LENGTH_SHORT).show()
             return
         }
-        AgentOSWorkspaceStore.beginCouncilRun(this, taskId, task)
-        startActivity(Intent(this, MainActivity::class.java).apply {
+        val effectiveTaskId = taskId.ifBlank { "manual-${java.util.UUID.randomUUID()}" }
+        AgentOSWorkspaceStore.beginCouncilRun(this, effectiveTaskId, task)
+        val intent = Intent(this, MainActivity::class.java).apply {
             putExtra("workspace_screen", 0)
             putExtra("workspace_task", task)
             putExtra("workspace_mode", mode.coerceIn(0, 4))
@@ -162,8 +166,9 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             putExtra("workspace_auto_run", true)
             putExtra("workspace_return_to_compose", true)
             putExtra("agentos_managed_run", true)
-            putExtra("agentos_task_id", taskId)
-        })
+            putExtra("agentos_task_id", effectiveTaskId)
+        }
+        startWithDurableRun(task, effectiveTaskId, "multi_agent_review", "legacy-council", intent)
     }
 
     fun runAgent(task: String, profileId: String, taskId: String = "") {
@@ -172,14 +177,124 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             Toast.makeText(this, "Задача пуста или профиль выключен", Toast.LENGTH_SHORT).show()
             return
         }
-        AgentOSWorkspaceStore.beginAgentRun(this, taskId, task, profile.name)
-        startActivity(Intent(this, AgentActivity::class.java).apply {
-            putExtra("agentos_task_prompt", task)
-            putExtra("agentos_profile_id", profileId)
-            putExtra("agentos_task_id", taskId)
-            putExtra("agentos_auto_run", true)
-            putExtra("agentos_managed_run", true)
-        })
+        val effectiveTaskId = taskId.ifBlank { "manual-${java.util.UUID.randomUUID()}" }
+        AgentOSWorkspaceStore.beginAgentRun(this, effectiveTaskId, task, profile.name)
+        startWithDurableRun(task, effectiveTaskId, profileId, profile.modelOverride, null, backgroundAgent = true)
+    }
+
+    private fun startWithDurableRun(
+        task: String,
+        taskId: String,
+        agentId: String,
+        modelId: String,
+        intent: Intent?,
+        backgroundAgent: Boolean = false
+    ) {
+        val providerId = if (agentId == "multi_agent_review") "legacy-council" else "primary"
+        val resolvedModelId = modelId
+        val accepted = AgentOSRuntimeRepository.createAndStartRunAsync(
+            applicationContext,
+            taskId,
+            task,
+            agentId,
+            providerId,
+            resolvedModelId,
+            12,
+            0L,
+            backgroundAgent,
+            object : AgentOSRuntimeRepository.RunStartCallback {
+                override fun onReady(runId: String?, error: String?) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            if (!runId.isNullOrBlank()) {
+                                if (backgroundAgent) {
+                                    AgentOSWorkspaceStore.queueAgentRun(applicationContext, taskId)
+                                    if (!AgentOSAgentScheduler.enqueue(applicationContext, runId)) {
+                                        val reason = "WorkManager не смог принять фоновую задачу после закрытия экрана"
+                                        AgentOSRuntimeRepository.finishRunAsync(
+                                            applicationContext,
+                                            runId,
+                                            com.aicouncil.app.runtime.RunStateMachine.Status.FAILED,
+                                            "",
+                                            reason
+                                        )
+                                        AgentOSWorkspaceStore.finishAgentRun(
+                                            applicationContext, taskId, task, "", reason, false
+                                        )
+                                        AgentOSWorkspaceStore.addNotice(applicationContext, "Агент не запущен", reason)
+                                    }
+                                } else {
+                                    AgentOSRuntimeRepository.interruptRunAsync(
+                                        applicationContext, runId, "Execution screen was not opened"
+                                    )
+                                }
+                            }
+                            return@runOnUiThread
+                        }
+                        if (runId.isNullOrBlank()) {
+                            if (backgroundAgent) {
+                                val reason = error?.take(180) ?: "Не удалось создать запись Runtime Run"
+                                AgentOSWorkspaceStore.finishAgentRun(applicationContext, taskId, task, "", reason, false)
+                                AgentOSWorkspaceStore.addNotice(applicationContext, "Агент не запущен", reason)
+                                workspaceResumeListener?.invoke()
+                            } else {
+                                Toast.makeText(
+                                    this@AgentOSWorkspaceActivity,
+                                    error?.take(120) ?: "Журнал Run недоступен",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                intent?.let { startActivity(it) }
+                            }
+                            return@runOnUiThread
+                        }
+
+                        intent?.putExtra("agentos_run_id", runId)
+                        if (backgroundAgent) {
+                            AgentOSWorkspaceStore.queueAgentRun(applicationContext, taskId)
+                            if (AgentOSAgentScheduler.enqueue(applicationContext, runId)) {
+                                Toast.makeText(
+                                    this@AgentOSWorkspaceActivity,
+                                    "Агент запущен. Выполнение продолжится в фоне.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                workspaceResumeListener?.invoke()
+                            } else {
+                                AgentOSRuntimeRepository.finishRunAsync(
+                                    applicationContext,
+                                    runId,
+                                    com.aicouncil.app.runtime.RunStateMachine.Status.FAILED,
+                                    "",
+                                    "WorkManager could not enqueue the agent run"
+                                )
+                                val reason = "WorkManager не смог поставить AgentOS Run в очередь"
+                                AgentOSWorkspaceStore.finishAgentRun(
+                                    applicationContext, taskId, task, "", reason, false
+                                )
+                                AgentOSWorkspaceStore.addNotice(applicationContext, "Фоновый запуск недоступен", reason)
+                                workspaceResumeListener?.invoke()
+                            }
+                        } else {
+                            startActivity(intent)
+                        }
+                    }
+                }
+            }
+        )
+        if (!accepted) {
+            if (backgroundAgent) {
+                val reason = "Очередь Runtime занята; AgentOS не смог принять фоновую задачу"
+                AgentOSWorkspaceStore.finishAgentRun(applicationContext, taskId, task, "", reason, false)
+                AgentOSWorkspaceStore.addNotice(applicationContext, "Агент не запущен", reason)
+                workspaceResumeListener?.invoke()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Очередь Runtime занята; запуск не начат",
+                    Toast.LENGTH_LONG
+                ).show()
+                intent?.let { startActivity(it) }
+            }
+        }
     }
 
     fun startServer(): Boolean {
@@ -228,7 +343,7 @@ private fun AgentOSTheme(content: @Composable () -> Unit) {
 @Composable
 private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(2) } // Start on Pipeline / Battle-card like Canvas
+    var tab by rememberSaveable { mutableIntStateOf(0) } // AgentOS is the only entry point; start on Home
     var revision by remember { mutableIntStateOf(0) }
     var taskDialog by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<AgentOSWorkspaceStore.TaskItem?>(null) }
@@ -241,6 +356,8 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
     var commandDialog by remember { mutableStateOf(false) }
     var noticeDialog by remember { mutableStateOf(false) }
     var settingsDialog by remember { mutableStateOf(false) }
+    var providerSettingsDialog by remember { mutableStateOf(false) }
+    var agentConnectionDialog by remember { mutableStateOf(false) }
     var serverState by remember { mutableStateOf(activity.serverRunning()) }
     var serverLabel by remember { mutableStateOf(if (activity.serverRunning()) "ONLINE :${activity.serverPort()}" else "SERVER: OFF") }
     var exportData by remember { mutableStateOf("") }
@@ -356,7 +473,7 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF090E0B), tonalElevation = 0.dp) {
-                listOf("Dashboard" to "⊞", "Task" to "☑", "Battle-card" to "⚔", "Agent" to "◈", "Integrations" to "❖")
+                listOf("Home" to "⌂", "Tasks" to "☑", "Workflows" to "⌘", "Agents" to "◈", "Integrations" to "❖")
                     .forEachIndexed { i, item ->
                         NavigationBarItem(
                             selected = tab == i,
@@ -404,7 +521,25 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                     onEdit = { editingTask = it },
                     onCouncil = { activity.runCouncil(it.prompt, it.mode, it.id) },
                     onAgent = { activity.runAgent(it.prompt, it.agentId, it.id) },
-                    onStatus = { item, state -> AgentOSWorkspaceStore.setTaskStatus(context, item.id, state); refresh() },
+                    onStatus = { item, state ->
+                        val isBackgroundPauseOrResume = state == "Paused"
+                                || (state == "Queued" && item.status == "Paused")
+                        if (isBackgroundPauseOrResume) {
+                            val accepted = if (state == "Paused") {
+                                AgentOSAgentScheduler.pauseTask(context, item.id)
+                            } else {
+                                AgentOSAgentScheduler.resumeTask(context, item.id)
+                            }
+                            if (!accepted) {
+                                Toast.makeText(context, "Runtime занят: состояние задачи не изменено", Toast.LENGTH_LONG).show()
+                            }
+                            // The scheduler updates Room and the legacy queue asynchronously.
+                            // The Store SharedFlow triggers the UI refresh once the action commits.
+                        } else {
+                            AgentOSWorkspaceStore.setTaskStatus(context, item.id, state)
+                            refresh()
+                        }
+                    },
                     onDelete = { item -> AgentOSWorkspaceStore.deleteTask(context, item.id); refresh() }
                 )
                 2 -> PipelineScreen(
@@ -449,8 +584,8 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                 else -> IntegrationsScreen(
                     context = context,
                     hooks = hooks,
-                    onManageModels = { activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("workspace_screen", 2)) },
-                    onManageAgent = { activity.startActivity(Intent(activity, AgentActivity::class.java)) },
+                    onManageModels = { providerSettingsDialog = true },
+                    onManageAgent = { agentConnectionDialog = true },
                     onAdd = { webhookDialog = true },
                     onToggle = { hook, enabled -> AgentOSWorkspaceStore.setIntegrationEnabled(context, hook.id, enabled); refresh() },
                     onDelete = { hook -> AgentOSWorkspaceStore.removeIntegration(context, hook.id); refresh() },
@@ -564,7 +699,9 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         onDismiss = { commandDialog = false }
     ) { prompt ->
         chatEntries.add(AiChatEntry(UUID.randomUUID().toString(), isUser = true, text = prompt))
-        val response = executeAiCommand(prompt, context, activity, ::refresh)
+        val response = executeAiCommand(prompt, context, activity, ::refresh) {
+            agentConnectionDialog = true
+        }
         chatEntries.add(
             AiChatEntry(
                 id = UUID.randomUUID().toString(),
@@ -591,8 +728,20 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
         { AgentOSWorkspaceStore.setDefaultAgent(context, it); refresh() },
         {
             settingsDialog = false
-            activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("workspace_screen", 2))
+            providerSettingsDialog = true
         }
+    )
+
+    if (providerSettingsDialog) ProviderSettingsDialog(
+        context = context,
+        onDismiss = { providerSettingsDialog = false },
+        onSaved = { providerSettingsDialog = false; refresh() }
+    )
+
+    if (agentConnectionDialog) AgentConnectionSettingsDialog(
+        context = context,
+        onDismiss = { agentConnectionDialog = false },
+        onSaved = { agentConnectionDialog = false; refresh() }
     )
 }
 
@@ -644,8 +793,8 @@ private fun DashboardScreen(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text("Dashboard", color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("${hooks.count { it.enabled }} активных webhook · $providers/4 AI-слотов", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                Text("AgentOS", color = AText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Автономная среда выполнения задач · $providers провайдеров настроено", color = AMuted, style = MaterialTheme.typography.labelSmall)
             }
             OutlinedButton(
                 onClick = onOpenAi,
@@ -712,14 +861,14 @@ private fun DashboardScreen(
                 .padding(14.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("COUNCIL ROUTE", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                Text("Совет ИИ: запрос → эксперты → аудит → координатор", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("AGENT RUNTIME", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                Text("Цель → план → инструменты → проверка → результат", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 Text("${nodes.count { it.enabled }} активных узлов · ${runs.size} запусков в истории", color = AMuted, style = MaterialTheme.typography.bodySmall)
                 Button(
                     onClick = onPipeline,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = AGreen, contentColor = Color(0xFF052012))
-                ) { Text("Открыть граф Pipeline", fontWeight = FontWeight.SemiBold) }
+                ) { Text("Открыть Workflow Studio", fontWeight = FontWeight.SemiBold) }
             }
         }
 
@@ -1172,7 +1321,7 @@ private fun PipelineScreen(
         AnimatedVisibility(visible = showRunInput || queued > 0) {
             OsCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Запуск через AI Council ($queued в очереди)", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    Text("Запуск через AgentOS ($queued в очереди)", color = AGreenBright, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                     TextButton(onClick = onOpenConsole) { Text(">_ Логи", color = AMint, fontSize = 11.sp) }
                 }
                 OutlinedTextField(
@@ -1419,7 +1568,7 @@ private fun IntegrationsScreen(
             Text("Модель: ${agentPrefs.getString("model", "").orEmpty().ifBlank { "не настроена" }}", color = AMuted, style = MaterialTheme.typography.bodySmall)
             Text(mcpSummary, color = AMuted, style = MaterialTheme.typography.bodySmall)
             Text("Показывается последнее успешное подключение, а не текущее online-состояние.", color = AMuted, style = MaterialTheme.typography.labelSmall)
-            OutlinedButton(onClick = onManageAgent, modifier = Modifier.fillMaxWidth()) { Text("Настройки агента и MCP", color = AMint) }
+            OutlinedButton(onClick = onManageAgent, modifier = Modifier.fillMaxWidth()) { Text("Настройки MCP и резервной модели", color = AMint) }
         }
 
         if (hooks.isEmpty()) EmptyState("Webhook не добавлены", "Добавьте HTTPS endpoint. Проверка отправит HEAD, вызов из агента требует подтверждения.")
@@ -2051,6 +2200,229 @@ private fun NoticeDialog(notices: List<AgentOSWorkspaceStore.Notice>, onDismiss:
     )
 }
 
+
+private data class AgentOSProviderDraft(
+    val endpoint: String,
+    val model: String,
+    val role: String,
+    val freeProvider: Boolean,
+    val apiKey: String,
+    val hasStoredKey: Boolean,
+    val clearStoredKey: Boolean = false
+)
+
+@Composable
+private fun ProviderSettingsDialog(context: Context, onDismiss: () -> Unit, onSaved: () -> Unit) {
+    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val roles = listOf("Основной эксперт", "Независимый эксперт", "Аудитор доказательств", "Координатор")
+    var drafts by remember {
+        mutableStateOf((0..3).map { index ->
+            AgentOSProviderDraft(
+                endpoint = prefs.getString("url$index", "").orEmpty(),
+                model = prefs.getString("model$index", "").orEmpty(),
+                role = prefs.getString("expertRole$index", roles[index]).orEmpty(),
+                freeProvider = prefs.getBoolean("freeProvider$index", false),
+                apiKey = "",
+                hasStoredKey = !prefs.getString("key$index", "").isNullOrEmpty()
+            )
+        })
+    }
+    var error by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+
+    fun update(index: Int, transform: (AgentOSProviderDraft) -> AgentOSProviderDraft) {
+        drafts = drafts.toMutableList().also { it[index] = transform(it[index]) }
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.98f).fillMaxHeight(0.94f),
+            shape = RoundedCornerShape(20.dp),
+            color = ABackground,
+            border = BorderStroke(1.dp, ABorder)
+        ) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("AI-провайдеры", color = AText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                        Text("Четыре слота · ключи не отображаются", color = AMuted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = onDismiss) { Text("Закрыть") }
+                }
+                Divider(color = ABorder)
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    drafts.forEachIndexed { index, draft ->
+                        OsCard {
+                            Text("Слот ${index + 1} · ${roles[index]}", color = AGreenBright, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = draft.endpoint,
+                                onValueChange = { value -> update(index) { it.copy(endpoint = value.take(500)) } },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("API endpoint") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                singleLine = true,
+                                colors = osFieldColors()
+                            )
+                            OutlinedTextField(
+                                value = draft.model,
+                                onValueChange = { value -> update(index) { it.copy(model = value.take(160)) } },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Модель") },
+                                singleLine = true,
+                                colors = osFieldColors()
+                            )
+                            OutlinedTextField(
+                                value = draft.role,
+                                onValueChange = { value -> update(index) { it.copy(role = value.take(100)) } },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Роль эксперта") },
+                                singleLine = true,
+                                colors = osFieldColors()
+                            )
+                            OutlinedTextField(
+                                value = draft.apiKey,
+                                onValueChange = { value -> update(index) { it.copy(apiKey = value.take(1000)) } },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text(if (draft.hasStoredKey) "Новый API-ключ (пусто — оставить сохранённый)" else "API-ключ") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                colors = osFieldColors()
+                            )
+                            if (draft.hasStoredKey) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = draft.clearStoredKey,
+                                    onCheckedChange = { checked -> update(index) { it.copy(clearStoredKey = checked) } }
+                                )
+                                Text("Удалить сохранённый ключ", color = AMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Switch(
+                                    checked = draft.freeProvider,
+                                    onCheckedChange = { checked -> update(index) { it.copy(freeProvider = checked) } }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Бесплатный провайдер", color = AMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    Text(
+                        "Пустое поле ключа не удаляет секрет. Новый ключ записывается через прежний Android Keystore alias.",
+                        color = AMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (error.isNotBlank()) Text(error, color = ARed, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Отмена") }
+                    Button(
+                        onClick = {
+                            saving = true
+                            error = ""
+                            try {
+                                AgentOSSettingsWriter.saveProviderSlots(
+                                    context,
+                                    drafts.map { it.endpoint }.toTypedArray(),
+                                    drafts.map { it.model }.toTypedArray(),
+                                    drafts.map { it.role }.toTypedArray(),
+                                    BooleanArray(4) { drafts[it].freeProvider },
+                                    drafts.map { it.apiKey }.toTypedArray(),
+                                    BooleanArray(4) { drafts[it].clearStoredKey }
+                                )
+                                saving = false
+                                onSaved()
+                            } catch (failure: Exception) {
+                                saving = false
+                                error = failure.message ?: "Не удалось сохранить настройки провайдеров."
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        enabled = !saving
+                    ) { Text(if (saving) "Сохраняю…" else "Сохранить") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentConnectionSettingsDialog(context: Context, onDismiss: () -> Unit, onSaved: () -> Unit) {
+    val prefs = remember { context.getSharedPreferences("agent_prefs", Context.MODE_PRIVATE) }
+    var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "https://api.openai.com/v1").orEmpty()) }
+    var model by remember { mutableStateOf(prefs.getString("model", "").orEmpty()) }
+    var apiKey by remember { mutableStateOf("") }
+    var hasApiKey by remember { mutableStateOf(!prefs.getString("s_api", "").isNullOrEmpty()) }
+    var clearApiKey by remember { mutableStateOf(false) }
+    var mcpUrl by remember { mutableStateOf(prefs.getString("mcp_url", "").orEmpty()) }
+    var mcpToken by remember { mutableStateOf("") }
+    var hasMcpToken by remember { mutableStateOf(!prefs.getString("s_mcp", "").isNullOrEmpty()) }
+    var clearMcpToken by remember { mutableStateOf(false) }
+    var maxSteps by remember { mutableStateOf(prefs.getString("max_steps", "8").orEmpty()) }
+    var error by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Резервная модель и MCP") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Резервная конфигурация агента", color = AGreenBright, fontWeight = FontWeight.Bold)
+                OutlinedTextField(endpoint, { endpoint = it.take(500) }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("API endpoint") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true, colors = osFieldColors())
+                OutlinedTextField(model, { model = it.take(160) }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Модель") }, singleLine = true, colors = osFieldColors())
+                OutlinedTextField(apiKey, { apiKey = it.take(1000) }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (hasApiKey) "Новый API-ключ (пусто — оставить старый)" else "API-ключ") },
+                    visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = osFieldColors())
+                if (hasApiKey) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(clearApiKey, { clearApiKey = it })
+                    Text("Удалить резервный API-ключ", color = AMuted, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedTextField(maxSteps, { maxSteps = it.filter { ch -> ch.isDigit() }.take(2) },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Максимум шагов (1–20)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, colors = osFieldColors())
+                Divider(color = ABorder)
+                Text("MCP", color = AGreenBright, fontWeight = FontWeight.Bold)
+                OutlinedTextField(mcpUrl, { mcpUrl = it.take(1000) }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("MCP endpoint") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true, colors = osFieldColors())
+                OutlinedTextField(mcpToken, { mcpToken = it.take(1000) }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (hasMcpToken) "Новый MCP token (пусто — оставить старый)" else "MCP token") },
+                    visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = osFieldColors())
+                if (hasMcpToken) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(clearMcpToken, { clearMcpToken = it })
+                    Text("Удалить сохранённый MCP token", color = AMuted, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    "Параметры сохраняются в совместимом хранилище. Фоновый AgentOS пока не запускает MCP-инструменты: доступны calculator, web_search и read_url.",
+                    color = AMuted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (error.isNotBlank()) Text(error, color = ARed, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                try {
+                    AgentOSSettingsWriter.saveAgentSettings(
+                        context, endpoint, model, apiKey, clearApiKey,
+                        mcpUrl, mcpToken, clearMcpToken, maxSteps.toIntOrNull() ?: 8
+                    )
+                    onSaved()
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Не удалось сохранить настройки агента."
+                }
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
 @Composable
 private fun SettingsDialog(
     profiles: List<AgentOSWorkspaceStore.AgentProfile>,
@@ -2080,7 +2452,13 @@ private fun SettingsDialog(
     )
 }
 
-private fun executeAiCommand(raw: String, context: Context, activity: AgentOSWorkspaceActivity, refresh: () -> Unit): String {
+private fun executeAiCommand(
+    raw: String,
+    context: Context,
+    activity: AgentOSWorkspaceActivity,
+    refresh: () -> Unit,
+    openMcpSettings: () -> Unit
+): String {
     val text = raw.trim()
     val lower = text.lowercase()
     AgentOSWorkspaceStore.appendConsole(context, "COMMAND", text)
@@ -2111,8 +2489,8 @@ private fun executeAiCommand(raw: String, context: Context, activity: AgentOSWor
             else { activity.runCouncil(item.prompt, item.mode, item.id, true); "Запущена задача $id." }
         }
         lower.contains("connect mcp") || lower.contains("подключи mcp") -> {
-            activity.startActivity(Intent(activity, AgentActivity::class.java))
-            "Открыты настройки MCP клиента."
+            openMcpSettings()
+            "Открыты настройки MCP внутри AgentOS."
         }
         lower == "status" -> AgentOSWorkspaceStore.statusJson(context)
         else -> {

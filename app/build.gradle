@@ -21,7 +21,7 @@ def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
 
 // GitHub Actions uses its monotonically increasing workflow run number for installable updates.
 // Local builds retain the checked-in baseline versionCode.
-def baseVersionCode = 277
+def baseVersionCode = 278
 def ciBuildNumber = System.getenv('GITHUB_RUN_NUMBER')?.toInteger()
 def resolvedVersionCode = ciBuildNumber == null ? baseVersionCode : Math.max(baseVersionCode, ciBuildNumber)
 
@@ -40,7 +40,7 @@ android {
         minSdk 23
         targetSdk 36
         versionCode resolvedVersionCode
-        versionName '4.4.2'
+        versionName '5.0.0-alpha.1'
     }
 
     signingConfigs {
@@ -86,6 +86,9 @@ dependencies {
 
     implementation 'androidx.room:room-runtime:2.8.5'
     annotationProcessor 'androidx.room:room-compiler:2.8.5'
+
+    // WorkManager 2.11.2 preserves the app's minSdk 23 support.
+    implementation 'androidx.work:work-runtime:2.11.2'
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'

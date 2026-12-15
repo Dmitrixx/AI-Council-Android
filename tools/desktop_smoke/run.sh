@@ -8,8 +8,11 @@ mkdir -p "$OUT"
 LIST="$OUT/sources.txt"
 # Agent mode classes need the real org.json / OkHttp / Android SDK; they are covered by
 # JVM unit tests (app/src/test, ./gradlew testDebugUnitTest) and by the Gradle build.
+# Android-only provider adapters are compiled by Gradle with the Android SDK, not desktop javac.
 find "$ROOT/app/src/main/java" "$ROOT/tools/desktop_smoke/src" -name '*.java' \
   ! -name 'MainActivity.java' \
+  ! -name 'ProviderConfigRepository.java' \
+  ! -name 'ProviderSecretCodec.java' \
   ! -name 'CouncilCrypto.java' \
   ! -name 'CouncilShell.java' \
   ! -name 'ChipFlowLayout.java' \

@@ -47,7 +47,8 @@ for name, node in activities.items():
         if "android.intent.action.MAIN" in actions and "android.intent.category.LAUNCHER" in categories:
             launchers.append(name)
 
-check("Compose dashboard is the single launcher", launchers == [".ui.dashboard.ComposeDashboardActivity"])
+check("AgentOS Workspace is the single launcher", launchers == [".ui.dashboard.AgentOSWorkspaceActivity"] and activities.get(".ui.dashboard.AgentOSWorkspaceActivity", {}).attrib.get(android_ns + "exported") == "true")
+check("legacy Compose dashboard is internal during migration", ".ui.dashboard.ComposeDashboardActivity" in activities and activities[".ui.dashboard.ComposeDashboardActivity"].attrib.get(android_ns + "exported") == "false")
 check("AgentActivity is internal and has no second launcher", ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false" and not activities[".AgentActivity"].findall("intent-filter"))
 check("full council and agent screens remain registered internally", ".MainActivity" in activities and activities[".MainActivity"].attrib.get(android_ns + "exported") == "false" and ".AgentActivity" in activities and activities[".AgentActivity"].attrib.get(android_ns + "exported") == "false")
 check("council, search, IO and Room storage methods are defined and wired", all(("ExecutorService " + name + "()") in executors for name in ("background", "council", "search", "io", "storage")) and all(marker in executor_script for marker in ("AppExecutors.council()", "AppExecutors.search()", "AppExecutors.io()")))
@@ -60,22 +61,88 @@ check("workflow publishes the signed release APK and SHA-256 checksum as an arti
 check("push builds are enabled for every repository branch", "branches:\n      - '**'" in workflow)
 check("all non-fork builds prepare the persistent release signing key", "id: release_signing" in workflow and "ANDROID_KEYSTORE_BASE64" in workflow and "steps.release_signing.outputs.available == 'true'" in workflow)
 check("every signed build is packaged and published as a GitHub Release", "assembleRelease" in workflow and "Publish signed release APK for every successful build" in workflow and "gh release create" in workflow)
-check("release publishing uses the dedicated repository RELEASE_TOKEN", "RELEASE_TOKEN" in workflow and "GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}" in workflow and "publish_available == 'true'" in workflow)
+check("release publishing uses the scoped GITHUB_TOKEN and contents write permission", "contents: write" in workflow and "GH_TOKEN: ${{ github.token }}" in workflow and "publish_available == 'true'" in workflow and "secrets.RELEASE_TOKEN" not in workflow)
+check("release failure diagnostics identify the scoped GITHUB_TOKEN", "Check that GITHUB_TOKEN" in workflow and "RELEASE_TOKEN" not in workflow)
 check("workflow runs once per branch push without a duplicate pull_request trigger", "branches:\n      - '**'" in workflow and "pull_request:" not in workflow)
-check("signed APK remains available as an Actions artifact when release token is missing", "ai-council-release-apk-" in workflow and "RELEASE_TOKEN secret is missing" in workflow)
+check("signed APK and checksum remain available as Actions artifacts independently of release publication", "ai-council-release-apk-" in workflow and "app-release.apk.sha256" in workflow and "continue-on-error: true" in workflow)
 check("each build receives a unique GitHub Release tag", 'tag="v${version}-build.${build_number}"' in workflow)
 check("Gradle assigns monotonically increasing CI version codes", "System.getenv('GITHUB_RUN_NUMBER')" in gradle and "Math.max(baseVersionCode, ciBuildNumber)" in gradle and "versionCode resolvedVersionCode" in gradle)
 check("release PKCS12 signing uses the store password for the private key", "keyPassword releaseStorePassword" in gradle and "ANDROID_KEY_PASSWORD" not in workflow)
 check("push and pull-request builds from the same branch share one concurrency slot", "github.head_ref || github.ref_name" in workflow)
 check("Maven Central HTTP 429 errors receive six exponential-backoff attempts", "for attempt in 1 2 3 4 5 6" in workflow and "Maven Central rate limit (HTTP 429)" in workflow and "delay=$((attempt * 20))" in workflow)
 check("Room migration regression test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/LocalDataStoreRoomTest.java").is_file())
+runtime_root = ROOT / "app/src/main/java/com/aicouncil/app/runtime"
+runtime_repository = runtime_root / "AgentOSRuntimeRepository.java"
+runtime_database = runtime_root / "AgentOSRuntimeDatabase.java"
+runtime_dao = runtime_root / "AgentOSRuntimeDao.java"
+check("AgentOS durable runtime uses a separate Room database", runtime_database.is_file() and runtime_dao.is_file() and "agentos_runtime_v1.db" in runtime_database.read_text(encoding="utf-8"))
+check("AgentOS runtime persists runs, steps and append-only events", all((runtime_root / name).is_file() for name in ("AgentOSRunEntity.java", "AgentOSRunStepEntity.java", "AgentOSRuntimeEventEntity.java")) and all(marker in runtime_repository.read_text(encoding="utf-8") for marker in ("transitionRun(", "beginStep(", "completeStep(", "appendEventInternal(")))
+check("AgentOS runtime uses state-machine transitions and idempotency keys", "RunStateMachine.transition(previous, next)" in runtime_repository.read_text(encoding="utf-8") and "getStepByIdempotencyKey" in runtime_repository.read_text(encoding="utf-8") and "Idempotency key was reused with different step input" in runtime_repository.read_text(encoding="utf-8"))
+check("AgentOS runtime redacts persisted prompts, tool inputs and event payloads", all(marker in runtime_repository.read_text(encoding="utf-8") for marker in ("SecretRedactor.redact(", "redactJson(inputJson", "redactJson(payload")))
+check("AgentOS runtime persistence instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSRuntimeRepositoryTest.java").is_file())
+workspace_entry = (ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/AgentOSWorkspaceActivity.kt").read_text(encoding="utf-8")
+agent_entry = (ROOT / "app/src/main/java/com/aicouncil/app/AgentActivity.java").read_text(encoding="utf-8")
+council_entry = (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java").read_text(encoding="utf-8")
+check("AgentOS creates a durable Run before opening a compatibility execution screen", "createAndStartRunAsync(" in workspace_entry and 'putExtra("agentos_run_id", runId)' in workspace_entry)
+check("single-agent execution persists terminal and interrupted states", "finishRunAsync(" in agent_entry and "interruptRunAsync(" in agent_entry and "RunStateMachine.Status.CANCELLED" in agent_entry and "RunStateMachine.Status.FAILED" in agent_entry)
+check("multi-agent compatibility execution persists terminal and interrupted states", "finishRunAsync(" in council_entry and "interruptRunAsync(" in council_entry and 'getStringExtra("agentos_run_id")' in council_entry)
+runtime_instrumentation_test = ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSRuntimeRepositoryTest.java"
+check("durable runtime terminal result is immutable and instrumented", runtime_instrumentation_test.is_file() and "terminalResultAndErrorArePersistedAndCannotBeOverwritten" in runtime_instrumentation_test.read_text(encoding="utf-8"))
+
+check("Provider catalog reads existing four slots without copying credentials", all((ROOT / ("app/src/main/java/com/aicouncil/app/" + name)).is_file() for name in ("ProviderConfigRepository.java", "ProviderSecretCodec.java", "ProviderSecretFormat.java")) and "getPrimaryProvider(" in (ROOT / "app/src/main/java/com/aicouncil/app/AgentActivity.java").read_text(encoding="utf-8"))
+secret_codec = ROOT / "app/src/main/java/com/aicouncil/app/ProviderSecretCodec.java"
+secret_format = ROOT / "app/src/main/java/com/aicouncil/app/ProviderSecretFormat.java"
+check("Provider catalog supports both existing encrypted secret encodings", all(marker in secret_format.read_text(encoding="utf-8") for marker in ("SETTINGS_AES_GCM", "COUNCIL_AES_GCM_PACKED")) and "AICouncilKeyV4" in secret_codec.read_text(encoding="utf-8"))
+check("Provider secret and endpoint compatibility tests exist", (ROOT / "app/src/test/java/com/aicouncil/app/ProviderSecretFormatTest.java").is_file() and (ROOT / "app/src/test/java/com/aicouncil/app/ProviderConfigRepositoryTest.java").is_file())
+check("RunStateMachine JVM tests cover run state transitions", (ROOT / "app/src/test/java/com/aicouncil/app/runtime/RunStateMachineTest.java").is_file())
+
+worker_source = ROOT / "app/src/main/java/com/aicouncil/app/AgentOSAgentWorker.java"
+scheduler_source = ROOT / "app/src/main/java/com/aicouncil/app/AgentOSAgentScheduler.java"
+background_policy = ROOT / "app/src/main/java/com/aicouncil/app/AgentOSBackgroundToolPolicy.java"
+background_policy_test = ROOT / "app/src/test/java/com/aicouncil/app/AgentOSBackgroundToolPolicyTest.java"
+worker = worker_source.read_text(encoding="utf-8") if worker_source.is_file() else ""
+scheduler = scheduler_source.read_text(encoding="utf-8") if scheduler_source.is_file() else ""
+tool_policy = background_policy.read_text(encoding="utf-8") if background_policy.is_file() else ""
+manifest_text = manifest_path.read_text(encoding="utf-8")
+check("AgentOS background runtime keeps minSdk 23 with compatible WorkManager 2.11.2", "minSdk 23" in gradle and "androidx.work:work-runtime:2.11.2" in gradle and "work-runtime:2.12.0" not in gradle)
+check("AgentOS WorkManager foreground service is declared with dataSync permissions", all(marker in manifest_text for marker in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "androidx.work.impl.foreground.SystemForegroundService", 'android:foregroundServiceType="dataSync"')))
+check("AgentOS background scheduler uses unique network-constrained work", all(marker in scheduler for marker in ("NetworkType.CONNECTED", "enqueueUniqueWork", "ExistingWorkPolicy.KEEP", "agentos-agent-run-")))
+check("AgentOS runtime repository imports redaction and workspace adapters", all(marker in runtime_repository.read_text(encoding="utf-8") for marker in ("import com.aicouncil.app.SecretRedactor;", "import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;")))
+check("AgentOS background work can pause and resume from the Tasks screen", "AgentOSAgentScheduler.pauseTask(context, item.id)" in workspace_entry and "AgentOSAgentScheduler.resumeTask(context, item.id)" in workspace_entry and "public static boolean pauseTask(" in scheduler and "public static boolean resumeTask(" in scheduler)
+check("AgentOS idempotency keys include the logical step index and have JVM tests", "AgentOSIdempotencyKey.create(" in worker and "stepIndex" in (ROOT / "app/src/main/java/com/aicouncil/app/AgentOSIdempotencyKey.java").read_text(encoding="utf-8") and (ROOT / "app/src/test/java/com/aicouncil/app/AgentOSIdempotencyKeyTest.java").is_file())
+check("AgentOS interrupted tool checkpoints can resume with the same key", "repository.pauseStep(runId, key" in worker and "if (\"PAUSED\".equals(existing.status))" in runtime_repository.read_text(encoding="utf-8") and "pausedToolCheckpointCanResumeWithSameIdempotencyKey" in (ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSRuntimeRepositoryTest.java").read_text(encoding="utf-8"))
+check("AgentOS WorkManager runs use unique foreground notification IDs", "NOTIFICATION_ID_BASE + (getId().hashCode()" in worker)
+check("AgentOS Runtime pause persists when WorkManager stops the Worker", "AgentOSRuntimeRepository.pauseRunAsync(" in worker and "public static boolean pauseRunAsync(" in runtime_repository.read_text(encoding="utf-8"))
+check("direct AgentOS runs receive stable task identities for history", workspace_entry.count("val effectiveTaskId = taskId.ifBlank") >= 2)
+
+check("AgentOS background agent has a foreground notification and explicit cancellation", all(marker in worker for marker in ("setForegroundAsync(", "createCancelPendingIntent(getId())", "isStopped()", "pauseRun(")))
+check("AgentOS transcript recovery uses an additive Room migration", "conversationJson" in (runtime_root / "AgentOSRunEntity.java").read_text(encoding="utf-8") and "MIGRATION_1_2" in runtime_database.read_text(encoding="utf-8") and "conversation_json TEXT NOT NULL DEFAULT ''" in runtime_database.read_text(encoding="utf-8") and "config.conversationJson = run.conversationJson" in worker and "onConversationUpdated(String conversationJson)" in worker)
+check("AgentOS provider and MCP settings stay inside the workspace", "ProviderSettingsDialog(" in workspace_entry and "AgentConnectionSettingsDialog(" in workspace_entry and "onManageModels = { providerSettingsDialog = true }" in workspace_entry and "onManageAgent = { agentConnectionDialog = true }" in workspace_entry)
+check("AgentOS settings and MCP navigation do not launch legacy Activities", "Intent(activity, MainActivity::class.java).putExtra(\"workspace_screen\", 2)" not in workspace_entry and "AgentActivity::class.java" not in workspace_entry and "startActivity(Intent(activity, AgentActivity" not in workspace_entry)
+check("AgentOS background runs are enqueued even when the workspace Activity is finishing", "if (backgroundAgent) {" in workspace_entry[workspace_entry.find("if (isFinishing || isDestroyed)"):workspace_entry.find("if (runId.isNullOrBlank())")] and "AgentOSAgentScheduler.enqueue(applicationContext, runId)" in workspace_entry[workspace_entry.find("if (isFinishing || isDestroyed)"):workspace_entry.find("if (runId.isNullOrBlank())")])
+main_activity_source = (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java").read_text(encoding="utf-8")
+check("Council execution bridge hides old navigation when launched by AgentOS", "AGENTOS · ВЫПОЛНЕНИЕ ЗАДАЧИ" in main_activity_source and "if (!returnToComposeAfterTask) root.addView(nav, navParams)" in main_activity_source)
+launcher_tests = (ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSLauncherTest.kt").read_text(encoding="utf-8")
+check("AgentOS launcher tests cover native provider and MCP settings surfaces", "providerSettingsOpenInsideAgentOSWorkspace" in launcher_tests and "agentAndMcpSettingsOpenInsideAgentOSWorkspace" in launcher_tests)
+check("AgentOS background tool policy is read-only and allow-listed", background_policy.is_file() and all(marker in tool_policy for marker in ('"calculate"', '"web_search"', '"read_url"', "requiresConfirmation")) and "AgentOSBackgroundToolPolicy.requireAllowed(" in worker and background_policy_test.is_file())
+check("AgentOS background worker does not register MCP or webhook tools", all(marker not in worker for marker in ("new McpClient(", "UserWebhookTool", "mcpToken", "webhook_")))
+council_entry_start = workspace_entry.find("fun runCouncil")
+agent_entry_start = workspace_entry.find("fun runAgent")
+runtime_helper_start = workspace_entry.find("private fun startWithDurableRun")
+council_block = workspace_entry[council_entry_start:agent_entry_start] if council_entry_start >= 0 and agent_entry_start > council_entry_start else ""
+agent_block = workspace_entry[agent_entry_start:runtime_helper_start] if agent_entry_start >= 0 and runtime_helper_start > agent_entry_start else ""
+check("AgentOS WorkManager path is used only for single-agent tasks", "startWithDurableRun(task, effectiveTaskId, \"multi_agent_review\"" in council_block and "backgroundAgent = true" not in council_block and "backgroundAgent = true" in agent_block and "AgentOSAgentScheduler.enqueue(applicationContext, runId)" in workspace_entry)
+check("AgentOS background agent shares the real step counter with durable tool checkpoints", "final int[] currentStep = new int[]{0}" in worker and worker.count("currentStep))") >= 3 and "currentStep[0] = step" in worker)
+check("legacy Council recovery cannot interrupt a WorkManager agent run", "recoverInterruptedCouncilRun(this)" in workspace_entry and "pauseAgentRun(" in agent_entry and "recoverInterruptedRun(this)" not in agent_entry)
+check("legacy Council destruction recovers only the Council route", "recoverInterruptedCouncilRun(this)" in council_entry and "recoverInterruptedRun(this)" not in council_entry)
+
 check("Compose semantics test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file())
 check("serial IO executor smoke test exists", (ROOT / "tools/desktop_smoke/src/com/aicouncil/app/AppExecutorsSmokeTest.java").is_file())
 
 
 compose_path = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"
 compose = compose_path.read_text(encoding="utf-8") if compose_path.is_file() else ""
-check("Compose launcher opens the task-first workspace", all(marker in compose for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет", "Состав команды")))
+check("legacy Compose dashboard remains available during migration", all(marker in compose for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет", "Состав команды")))
 check("all five analysis modes remain visible", all(marker in compose for marker in ("Быстрый", "Совет", "Проверка", "Разбор", "Авто")))
 check("main CTA hands task, selected mode and auto-run to MainActivity", all(marker in compose for marker in ('putExtra("workspace_task"', 'putExtra("workspace_mode"', 'putExtra("workspace_auto_run", true)')))
 check("web-search setting is handed to the existing request flow", 'putExtra("workspace_web_search", web)' in compose)
@@ -83,7 +150,8 @@ check("material import opens the existing OCR screen", 'putExtra("workspace_open
 main_source = (ROOT / "app/src/main/java/com/aicouncil/app/MainActivity.java").read_text(encoding="utf-8")
 check("MainActivity consumes Compose task/mode/search/import extras", all(marker in main_source for marker in ('hasExtra("workspace_task")', 'hasExtra("workspace_mode")', 'hasExtra("workspace_web_search")', 'workspace_auto_run')))
 check("workspace hand-off instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/WorkspaceIntentHandoffTest.java").is_file())
-check("Compose semantics test targets the task-first screen", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file() and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").read_text(encoding="utf-8") for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет")))
+check("legacy Compose dashboard regression test remains during migration", (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").is_file() and all(marker in (ROOT / "app/src/androidTest/java/com/aicouncil/app/ComposeDashboardSemanticsTest.kt").read_text(encoding="utf-8") for marker in ("ВАША ЗАДАЧА", "РЕЖИМ АНАЛИЗА", "Запустить совет")))
+check("AgentOS launcher instrumentation test exists", (ROOT / "app/src/androidTest/java/com/aicouncil/app/AgentOSLauncherTest.kt").is_file())
 
 
 workspace_main = ROOT / "app/src/main/java/com/aicouncil/app/ui/dashboard/ComposeDashboardActivity.kt"

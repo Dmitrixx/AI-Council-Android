@@ -8,6 +8,8 @@ import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import com.aicouncil.app.ui.dashboard.AgentOSWorkspaceStore;
+import com.aicouncil.app.runtime.AgentOSRuntimeRepository;
+import com.aicouncil.app.runtime.RunStateMachine;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -63,6 +65,13 @@ public class AgentActivity extends Activity {
     private AgentOSWorkspaceStore.AgentProfile agentOsProfile;
     private boolean agentOsManagedRun;
     private String agentOsTaskId = "";
+    private String agentOsRunId = "";
+    private volatile boolean agentExecutionActive = false;
+    private boolean applyingSharedCredentials = false;
+    private boolean usingSharedApiKey = false;
+    private boolean usingSharedBraveKey = false;
+    private boolean usingSharedTavilyKey = false;
+    private int sharedProviderSlot = -1;
 
     private EditText endpointEt, modelEt, keyEt, braveEt, tavilyEt, mcpUrlEt, mcpTokenEt, maxStepsEt, taskEt;
     private CheckBox rememberCb;
@@ -96,6 +105,8 @@ public class AgentActivity extends Activity {
             agentOsManagedRun = launch.getBooleanExtra("agentos_managed_run", false);
             String incomingId = launch.getStringExtra("agentos_task_id");
             agentOsTaskId = incomingId == null ? "" : incomingId;
+            String incomingRunId = launch.getStringExtra("agentos_run_id");
+            agentOsRunId = incomingRunId == null ? "" : incomingRunId;
             String profileId = launch.getStringExtra("agentos_profile_id");
             if (profileId != null && !profileId.trim().isEmpty()) {
                 agentOsProfile = AgentOSWorkspaceStore.getProfile(this, profileId);
@@ -106,6 +117,9 @@ public class AgentActivity extends Activity {
             String incomingTask = launch.getStringExtra("agentos_task_prompt");
             if (incomingTask != null && !incomingTask.trim().isEmpty()) taskEt.setText(incomingTask);
         }
+        applySharedProviderDefaults();
+        applySharedSearchCredentials();
+        attachSharedCredentialWatchers();
         boolean showConfig = modelEt.getText().toString().trim().isEmpty();
         configPanel.setVisibility(showConfig ? View.VISIBLE : View.GONE);
         settingsToggleBtn.setText(showConfig ? "Настройте модель" : "⚙ Настройки");
@@ -350,6 +364,7 @@ public class AgentActivity extends Activity {
         cfg.history = new ArrayList<String[]>(history);
 
         cancelled = false;
+        agentExecutionActive = true;
         logTv.setText("");
         answerTv.setText("");
         setRunning(true);
@@ -389,10 +404,21 @@ public class AgentActivity extends Activity {
                             if (!finished.text.isEmpty()) rememberTurn(task, finished.text);
                         }
                         setRunning(false);
+                        agentExecutionActive = false;
                         if (agentOsManagedRun) {
                             AgentOSWorkspaceStore.finishAgentRun(
                                     AgentActivity.this, agentOsTaskId, task,
                                     finished.text, finished.error, finished.cancelled);
+                        }
+                        if (!agentOsRunId.isEmpty()) {
+                            RunStateMachine.Status terminal = finished.cancelled
+                                    ? RunStateMachine.Status.CANCELLED
+                                    : (!finished.error.isEmpty()
+                                        ? RunStateMachine.Status.FAILED
+                                        : RunStateMachine.Status.COMPLETED);
+                            AgentOSRuntimeRepository.finishRunAsync(
+                                    AgentActivity.this, agentOsRunId, terminal,
+                                    finished.text, finished.error);
                         }
                     }
                 });
@@ -581,6 +607,114 @@ public class AgentActivity extends Activity {
 
     // ---------- настройки и секреты ----------
 
+    /**
+     * Reuses an already configured shared provider when the standalone Agent endpoint/model
+     * have not been set. Credentials are decrypted in memory only and are not copied into
+     * agent_prefs; the provider settings remain the single source of truth.
+     */
+    private void applySharedProviderDefaults() {
+        ProviderConfigRepository.ProviderConfig primary =
+                ProviderConfigRepository.getPrimaryProvider(this);
+        if (primary == null) return;
+
+        SharedPreferences agentPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean hasStandaloneModel = !agentPrefs.getString("model", "").trim().isEmpty();
+        boolean profileOverridesModel = agentOsProfile != null
+                && !agentOsProfile.getModelOverride().trim().isEmpty();
+        String endpoint = endpointEt.getText().toString().trim();
+        String model = modelEt.getText().toString().trim();
+
+        // When the standalone Agent has no saved model, reuse a matching configured slot.
+        // Preserve a manually entered non-default endpoint when it has no catalog match.
+        if (!hasStandaloneModel) {
+            boolean endpointIsDefault = endpoint.isEmpty()
+                    || "https://api.openai.com/v1".equalsIgnoreCase(endpoint.replaceAll("/+$", ""));
+            ProviderConfigRepository.ProviderConfig selected =
+                    ProviderConfigRepository.findProviderByEndpoint(this, endpoint);
+            if (selected == null && endpointIsDefault) selected = primary;
+            if (selected != null) {
+                applyingSharedCredentials = true;
+                endpointEt.setText(selected.endpoint());
+                if (!profileOverridesModel) modelEt.setText(selected.model());
+                applyingSharedCredentials = false;
+                endpoint = selected.endpoint();
+                model = modelEt.getText().toString().trim();
+            }
+        }
+
+        ProviderConfigRepository.ProviderConfig matching =
+                ProviderConfigRepository.findProviderByEndpoint(this, endpoint);
+        if (keyEt.getText().toString().trim().isEmpty()
+                && matching != null && matching.hasApiKey() && matching.isSecretReadable()) {
+            applyingSharedCredentials = true;
+            keyEt.setText(matching.apiKeyForRequest());
+            applyingSharedCredentials = false;
+            usingSharedApiKey = true;
+            sharedProviderSlot = matching.slotIndex();
+        }
+    }
+
+    private void applySharedSearchCredentials() {
+        ProviderConfigRepository.SearchCredentials credentials =
+                ProviderConfigRepository.getSearchCredentials(this);
+        if (braveEt.getText().toString().trim().isEmpty()
+                && !credentials.braveKeyForRequest().isEmpty()) {
+            applyingSharedCredentials = true;
+            braveEt.setText(credentials.braveKeyForRequest());
+            applyingSharedCredentials = false;
+            usingSharedBraveKey = true;
+        }
+        if (tavilyEt.getText().toString().trim().isEmpty()
+                && !credentials.tavilyKeyForRequest().isEmpty()) {
+            applyingSharedCredentials = true;
+            tavilyEt.setText(credentials.tavilyKeyForRequest());
+            applyingSharedCredentials = false;
+            usingSharedTavilyKey = true;
+        }
+    }
+
+    private void attachSharedCredentialWatchers() {
+        android.text.TextWatcher providerSelectionWatcher = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (applyingSharedCredentials || !usingSharedApiKey) return;
+                applyingSharedCredentials = true;
+                keyEt.setText("");
+                applyingSharedCredentials = false;
+                usingSharedApiKey = false;
+                sharedProviderSlot = -1;
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        };
+        endpointEt.addTextChangedListener(providerSelectionWatcher);
+        modelEt.addTextChangedListener(providerSelectionWatcher);
+
+        keyEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!applyingSharedCredentials) {
+                    usingSharedApiKey = false;
+                    sharedProviderSlot = -1;
+                }
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+        braveEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!applyingSharedCredentials) usingSharedBraveKey = false;
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+        tavilyEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!applyingSharedCredentials) usingSharedTavilyKey = false;
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+    }
+
     private void savePreferences() {
         SharedPreferences.Editor editor = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
         editor.putString("endpoint", endpointEt.getText().toString().trim());
@@ -589,9 +723,15 @@ public class AgentActivity extends Activity {
         editor.putString("max_steps", String.valueOf(parseMaxSteps()));
         boolean remember = rememberCb.isChecked();
         editor.putBoolean("remember", remember);
-        saveSecret(editor, "s_api", remember ? keyEt.getText().toString().trim() : "");
-        saveSecret(editor, "s_brave", remember ? braveEt.getText().toString().trim() : "");
-        saveSecret(editor, "s_tavily", remember ? tavilyEt.getText().toString().trim() : "");
+        if (!usingSharedApiKey) {
+            saveSecret(editor, "s_api", remember ? keyEt.getText().toString().trim() : "");
+        }
+        if (!usingSharedBraveKey) {
+            saveSecret(editor, "s_brave", remember ? braveEt.getText().toString().trim() : "");
+        }
+        if (!usingSharedTavilyKey) {
+            saveSecret(editor, "s_tavily", remember ? tavilyEt.getText().toString().trim() : "");
+        }
         saveSecret(editor, "s_mcp", remember ? mcpTokenEt.getText().toString().trim() : "");
         editor.apply();
     }
@@ -617,8 +757,11 @@ public class AgentActivity extends Activity {
     // ---------- UI-помощники ----------
 
     private void updateStatus() {
+        String source = usingSharedApiKey && sharedProviderSlot >= 0
+                ? " · общий провайдер №" + (sharedProviderSlot + 1) : "";
         statusTv.setText("Инструментов: " + registry.size() + " · контекст диалога: " + history.size()
-                + " сообщ. · действия, меняющие данные, и все MCP-инструменты требуют подтверждения");
+                + " сообщ." + source
+                + " · действия, меняющие данные, и все MCP-инструменты требуют подтверждения");
     }
 
     private void setRunning(boolean running) {
@@ -699,10 +842,15 @@ public class AgentActivity extends Activity {
         if (fetcher != null) fetcher.cancelAll();
         McpClient client = activeMcpClient;
         if (client != null) client.cancelAll();
+        if (agentOsManagedRun && agentExecutionActive && !agentOsRunId.isEmpty()) {
+            AgentOSRuntimeRepository.interruptRunAsync(
+                    this, agentOsRunId, "Agent screen destroyed before execution completed");
+        }
         pool.shutdownNow();
-        if (agentOsManagedRun) {
-            // Keep the AgentOS queue and run history consistent when this screen is closed mid-run.
-            AgentOSWorkspaceStore.recoverInterruptedRun(this);
+        if (agentOsManagedRun && agentExecutionActive) {
+            // Pause only this task; never recover another run through the legacy global pointer.
+            AgentOSWorkspaceStore.pauseAgentRun(
+                    this, agentOsTaskId, "Agent screen destroyed before completion");
         }
         super.onDestroy();
     }

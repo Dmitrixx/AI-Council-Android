@@ -1,3 +1,18 @@
+# 5.0.0-alpha.1 — AgentOS становится единственной оболочкой
+
+- Единственный Android launcher переключён на AgentOS Workspace; приложение стартует на Home. Навигация: Home, Tasks, Workflows, Agents, Integrations.
+- Старый ComposeDashboard и AI Council движки сохранены как внутренние compatibility-компоненты до переноса всех нужных функций.
+- Добавлены целевая архитектура AgentOS 5.0 и поэтапный миграционный план.
+- ProviderConfigRepository читает существующие четыре provider slots и оба исторических AES-GCM формата. Ключи не копируются в отдельные настройки агента и не переписываются в исходном хранилище.
+- Добавлена RunStateMachine и отдельная Room-БД `agentos_runtime_v1.db` для Run, RunStep и append-only RuntimeEvent с транзакционными переходами, redaction и per-step idempotency.
+- Одиночный Agent запускается через WorkManager 2.11.2: network constraint, foreground notification, уникальная работа по runId, пауза/возобновление и восстановление read-only tool checkpoints.
+- Фоновые инструменты ограничены calculator, web_search и read_url. MCP, webhook, запись файлов и другие внешние side effects остаются вне background Worker до реализации Approval Inbox.
+- AI Council / multi-agent review пока работает через прежний foreground MainActivity/CouncilExecutionEngine; полноценная многопроцессная мультиагентность ещё не перенесена.
+- Task Queue и legacy Run History пока хранятся в AgentOSWorkspaceStore; Room Runtime добавлен как долговременный журнал и синхронизируется с очередью.
+- CI запускает JVM-тесты и компилирует Android instrumentation test sources, не собирая устанавливаемый Debug APK. Тесты instrumentation ещё не исполняются на устройстве/эмуляторе.
+- VersionName 5.0.0-alpha.1 / base versionCode 278.
+
+
 # 4.4.2 — восстановление прерванных запусков AgentOS
 
 - При закрытии экрана Совета или Агента незавершённый запуск помечается как `Interrupted`, а задача возвращается в `Paused`.
