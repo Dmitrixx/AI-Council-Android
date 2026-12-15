@@ -155,7 +155,8 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             Toast.makeText(this, "Сначала укажите задачу", Toast.LENGTH_SHORT).show()
             return
         }
-        AgentOSWorkspaceStore.beginCouncilRun(this, taskId, task)
+        val effectiveTaskId = taskId.ifBlank { "manual-${java.util.UUID.randomUUID()}" }
+        AgentOSWorkspaceStore.beginCouncilRun(this, effectiveTaskId, task)
         val intent = Intent(this, MainActivity::class.java).apply {
             putExtra("workspace_screen", 0)
             putExtra("workspace_task", task)
@@ -164,9 +165,9 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             putExtra("workspace_auto_run", true)
             putExtra("workspace_return_to_compose", true)
             putExtra("agentos_managed_run", true)
-            putExtra("agentos_task_id", taskId)
+            putExtra("agentos_task_id", effectiveTaskId)
         }
-        startWithDurableRun(task, taskId, "multi_agent_review", "legacy-council", intent)
+        startWithDurableRun(task, effectiveTaskId, "multi_agent_review", "legacy-council", intent)
     }
 
     fun runAgent(task: String, profileId: String, taskId: String = "") {
@@ -175,15 +176,16 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
             Toast.makeText(this, "Задача пуста или профиль выключен", Toast.LENGTH_SHORT).show()
             return
         }
-        AgentOSWorkspaceStore.beginAgentRun(this, taskId, task, profile.name)
+        val effectiveTaskId = taskId.ifBlank { "manual-${java.util.UUID.randomUUID()}" }
+        AgentOSWorkspaceStore.beginAgentRun(this, effectiveTaskId, task, profile.name)
         val intent = Intent(this, AgentActivity::class.java).apply {
             putExtra("agentos_task_prompt", task)
             putExtra("agentos_profile_id", profileId)
-            putExtra("agentos_task_id", taskId)
+            putExtra("agentos_task_id", effectiveTaskId)
             putExtra("agentos_auto_run", true)
             putExtra("agentos_managed_run", true)
         }
-        startWithDurableRun(task, taskId, profileId, profile.modelOverride, intent, backgroundAgent = true)
+        startWithDurableRun(task, effectiveTaskId, profileId, profile.modelOverride, intent, backgroundAgent = true)
     }
 
     private fun startWithDurableRun(
