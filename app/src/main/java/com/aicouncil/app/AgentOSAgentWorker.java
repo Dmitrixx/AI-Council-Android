@@ -149,10 +149,9 @@ public final class AgentOSAgentWorker extends Worker {
             config.apiKey = apiKey;
             config.sendAuthorization = !apiKey.isEmpty();
             config.maxSteps = Math.max(1, Math.min(12, run.maxSteps));
-            if (profile != null && profile.getSystemPrompt() != null
-                    && !profile.getSystemPrompt().trim().isEmpty()) {
-                config.systemPrompt = profile.getSystemPrompt();
-                config.temperature = (double) profile.getTemperature();
+            if (profile != null) {
+                AgentOSAgentProfileConfig.apply(config, profile.getSystemPrompt(),
+                        (double) profile.getTemperature());
             }
 
             AgentLoopEngine.Result result = engine.run(

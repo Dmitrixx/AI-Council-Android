@@ -391,4 +391,4 @@ jobs:
         if: steps.publish_release.outcome == 'failure'
         shell: bash
         run: |
-          echo "::warning::APK build and signing succeeded, but GitHub Release publication was denied or failed. Check RELEASE_TOKEN permissions (Contents: write). Debug and signed APK files remain available as workflow artifacts."
+          echo "::warning::APK build and signing succeeded, but GitHub Release publication was denied or failed. Check that GITHUB_TOKEN has repository Contents: write permission and that workflow permissions allow writes. Signed APK files remain available as workflow artifacts."

@@ -62,6 +62,7 @@ check("push builds are enabled for every repository branch", "branches:\n      -
 check("all non-fork builds prepare the persistent release signing key", "id: release_signing" in workflow and "ANDROID_KEYSTORE_BASE64" in workflow and "steps.release_signing.outputs.available == 'true'" in workflow)
 check("every signed build is packaged and published as a GitHub Release", "assembleRelease" in workflow and "Publish signed release APK for every successful build" in workflow and "gh release create" in workflow)
 check("release publishing uses the scoped GITHUB_TOKEN and contents write permission", "contents: write" in workflow and "GH_TOKEN: ${{ github.token }}" in workflow and "publish_available == 'true'" in workflow and "secrets.RELEASE_TOKEN" not in workflow)
+check("release failure diagnostics identify the scoped GITHUB_TOKEN", "Check that GITHUB_TOKEN" in workflow and "RELEASE_TOKEN" not in workflow)
 check("workflow runs once per branch push without a duplicate pull_request trigger", "branches:\n      - '**'" in workflow and "pull_request:" not in workflow)
 check("signed APK and checksum remain available as Actions artifacts independently of release publication", "ai-council-release-apk-" in workflow and "app-release.apk.sha256" in workflow and "continue-on-error: true" in workflow)
 check("each build receives a unique GitHub Release tag", 'tag="v${version}-build.${build_number}"' in workflow)
