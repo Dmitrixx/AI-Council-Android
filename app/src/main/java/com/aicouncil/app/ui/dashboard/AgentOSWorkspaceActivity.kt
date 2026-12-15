@@ -495,17 +495,22 @@ private fun AgentOSRoot(activity: AgentOSWorkspaceActivity) {
                     onCouncil = { activity.runCouncil(it.prompt, it.mode, it.id) },
                     onAgent = { activity.runAgent(it.prompt, it.agentId, it.id) },
                     onStatus = { item, state ->
-                        val accepted = when {
-                            state == "Paused" -> AgentOSAgentScheduler.pauseTask(context, item.id)
-                            state == "Queued" && item.status == "Paused" ->
+                        val isBackgroundPauseOrResume = state == "Paused"
+                                || (state == "Queued" && item.status == "Paused")
+                        if (isBackgroundPauseOrResume) {
+                            val accepted = if (state == "Paused") {
+                                AgentOSAgentScheduler.pauseTask(context, item.id)
+                            } else {
                                 AgentOSAgentScheduler.resumeTask(context, item.id)
-                            else -> true
-                        }
-                        if (accepted) {
+                            }
+                            if (!accepted) {
+                                Toast.makeText(context, "Runtime занят: состояние задачи не изменено", Toast.LENGTH_LONG).show()
+                            }
+                            // The scheduler updates Room and the legacy queue asynchronously.
+                            // The Store SharedFlow triggers the UI refresh once the action commits.
+                        } else {
                             AgentOSWorkspaceStore.setTaskStatus(context, item.id, state)
                             refresh()
-                        } else {
-                            Toast.makeText(context, "Runtime занят: состояние задачи не изменено", Toast.LENGTH_LONG).show()
                         }
                     },
                     onDelete = { item -> AgentOSWorkspaceStore.deleteTask(context, item.id); refresh() }
