@@ -231,7 +231,7 @@ class AgentOSWorkspaceActivity : ComponentActivity() {
 
                         intent.putExtra("agentos_run_id", runId)
                         if (backgroundAgent) {
-                            AgentOSWorkspaceStore.setTaskStatus(applicationContext, taskId, "Queued")
+                            AgentOSWorkspaceStore.queueAgentRun(applicationContext, taskId)
                             if (AgentOSAgentScheduler.enqueue(applicationContext, runId)) {
                                 Toast.makeText(
                                     this@AgentOSWorkspaceActivity,
