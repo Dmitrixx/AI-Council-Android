@@ -2950,7 +2950,18 @@ public class MainActivity extends Activity {
         if ((mode == 1 || mode == 3) && (!configured(3) || (freeOnly.isChecked() && !providerFree[3].isChecked()))) { setStatus(freeOnly.isChecked() ? "Для выбранного режима нужен ИИ №4, отмеченный как бесплатный." : "Для этого режима настройте ИИ №4 — координатора (для облачного API нужен ключ).", RED); return; }
         if (selectedMode == 4) setStatus("Автовыбор: " + MODES[mode] + (adaptedRoute ? " · по " + routeEvidenceCount + " вашим оценкам" : "") + (freeOnly.isChecked() ? " · только отмеченные бесплатными" : "") + (localOnlyMode != null && localOnlyMode.isChecked() ? " · локальные модели" : ""), TEAL);
         final String[] urls = new String[4], models = new String[4], keys = new String[4], roleInstructions = new String[4];
-        try { for (int i=0;i<4;i++) { urls[i]=endpoint[i].getText().toString().trim(); models[i]=model[i].getText().toString().trim(); keys[i]=decrypt(prefs.getString("key"+i, "")); roleInstructions[i]=ExpertRolePolicy.sanitizeRole(expertRole[i].getText().toString()); } }
+        try { for (int i=0;i<4;i++) { urls[i]=endpoint[i].getText().toString().trim(); models[i]=model[i].getText().toString().trim(); keys[i]=decrypt(prefs.getString("key"+i, "")); roleInstructions[i]=ExpertRolePolicy.sanitizeRole(expertRole[i].getText().toString());
+                String temporaryTeamRole = getIntent() == null ? "" : getIntent().getStringExtra("agentos_team_role_" + i);
+                if (temporaryTeamRole != null && !temporaryTeamRole.trim().isEmpty()) {
+                    String teamRole = temporaryTeamRole.trim();
+                    int availableConfiguredChars = Math.max(0, 3600 - teamRole.length() - 2);
+                    String configuredRole = roleInstructions[i];
+                    if (configuredRole.length() > availableConfiguredChars) {
+                        configuredRole = configuredRole.substring(0, availableConfiguredChars);
+                    }
+                    roleInstructions[i] = ExpertRolePolicy.sanitizeRole(
+                            configuredRole + (configuredRole.isEmpty() ? "" : "\n\n") + teamRole);
+                } } }
         catch (Exception e) { setStatus("Ошибка чтения зашифрованных ключей. Введите их заново.", RED); return; }
         ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(prompt.getWindowToken(), 0);
         cancelRequested = false;
