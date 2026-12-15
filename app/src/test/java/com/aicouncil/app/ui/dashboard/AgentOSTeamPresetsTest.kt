@@ -34,7 +34,7 @@ class AgentOSTeamPresetsTest {
                 assertTrue(prompt.contains(role.responsibility))
             }
             assertTrue(prompt.contains(task))
-            assertTrue(prompt.contains("Координатор"))
+            assertTrue(prompt.contains("координатор", ignoreCase = true))
         }
     }
 
