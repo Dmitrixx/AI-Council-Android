@@ -225,7 +225,8 @@ public final class AgentLoopEngine {
     }
 
     private static Result budgetExhaustedResult(int steps) {
-        return new Result(BUDGET_EXHAUSTED_TEXT, "", false, true, steps);
+        // Budget exhaustion is not the same condition as the configured step limit.
+        return new Result(BUDGET_EXHAUSTED_TEXT, "", false, false, steps);
     }
 
     private AgentChatClient.Reply callModel(

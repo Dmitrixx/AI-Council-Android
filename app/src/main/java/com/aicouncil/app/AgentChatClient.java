@@ -154,10 +154,19 @@ public final class AgentChatClient {
     private static int reportedCompletionTokens(JSONObject response) {
         JSONObject usage = response == null ? null : response.optJSONObject("usage");
         if (usage == null) return -1;
-        Object raw = usage.has("completion_tokens") ? usage.opt("completion_tokens") : usage.opt("output_tokens");
-        if (!(raw instanceof Number)) return -1;
-        long value = ((Number) raw).longValue();
-        return value < 0L || value > Integer.MAX_VALUE ? -1 : (int) value;
+        Object raw = usage.opt("completion_tokens");
+        if (!(raw instanceof Number)) raw = usage.opt("output_tokens");
+        if (raw instanceof Number) {
+            long value = ((Number) raw).longValue();
+            return value < 0L || value > Integer.MAX_VALUE ? -1 : (int) value;
+        }
+        if (raw instanceof String) {
+            try {
+                long value = Long.parseLong(((String) raw).trim());
+                return value < 0L || value > Integer.MAX_VALUE ? -1 : (int) value;
+            } catch (NumberFormatException ignored) { return -1; }
+        }
+        return -1;
     }
 
     public void cancelAll() {

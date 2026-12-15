@@ -128,6 +128,19 @@ public class AgentChatClientTest {
     }
 
     @Test
+    public void acceptsOutputTokensUsageWhenCompletionTokensIsMissingOrNull() throws Exception {
+        JSONObject usage = new JSONObject();
+        usage.put("completion_tokens", JSONObject.NULL);
+        usage.put("output_tokens", "19");
+        enqueue(200, responseWithUsage(usage).toString());
+
+        AgentChatClient.Reply reply = new AgentChatClient().chat(endpoint, body(), "m", "", false, NEVER);
+
+        assertTrue(reply.usageReported);
+        assertEquals(19, reply.completionTokens);
+    }
+
+    @Test
     public void retriesWithMaxCompletionTokensWhenProviderRejectsMaxTokens() throws Exception {
         JSONObject error = new JSONObject();
         error.put("error", new JSONObject().put("message", "max_tokens is not supported; use max_completion_tokens"));
