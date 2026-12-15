@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.aicouncil.app.AgentOSAgentScheduler
+import com.aicouncil.app.AgentOSSettingsWriter
 import com.aicouncil.app.MainActivity
 import com.aicouncil.app.runtime.AgentOSRuntimeRepository
 import org.json.JSONArray
