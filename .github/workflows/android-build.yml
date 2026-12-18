@@ -32,7 +32,7 @@ on:
       - "CHANGELOG_RU.md"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -40,6 +40,8 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -276,7 +278,7 @@ jobs:
             ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
             ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
       - name: Upload corrected source archive
         uses: actions/upload-artifact@v7
@@ -284,7 +286,7 @@ jobs:
           name: ai-council-corrected-source-${{ github.run_number }}
           path: ${{ runner.temp }}/AI-Council-Android-source.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
       - name: Publish debug APK release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -364,3 +366,45 @@ jobs:
           # The emulator action executes each script line in a separate shell.
           # Keep the command on one line so shell control blocks are not split.
           script: cd "$GITHUB_WORKSPACE/${{ steps.source.outputs.project_dir }}" && gradle --no-daemon --stacktrace connectedDebugAndroidTest
+
+  cleanup-artifacts:
+    name: Keep only the latest two artifacts per type
+    needs: [build, ui-tests]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Prune old build artifacts
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prefixes = [
+              "ai-council-release-apk",
+              "ai-council-debug-apk",
+              "ai-council-source-snapshot",
+              "ai-council-corrected-source",
+              "android-ui-diagnostics"
+            ];
+            const artifacts = await github.paginate(
+              github.rest.actions.listArtifactsForRepo,
+              { owner: context.repo.owner, repo: context.repo.repo, per_page: 100 }
+            );
+            let deleted = 0;
+            for (const prefix of prefixes) {
+              const matching = artifacts
+                .filter(a => a.name.startsWith(prefix + "-"))
+                .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+              for (const artifact of matching.slice(2)) {
+                await github.rest.actions.deleteArtifact({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  artifact_id: artifact.id
+                });
+                core.info(`Deleted ${artifact.name} (${artifact.id})`);
+                deleted++;
+              }
+              core.info(`${prefix}: kept ${Math.min(2, matching.length)} of ${matching.length}`);
+            }
+            core.info(`Deleted ${deleted} old artifacts; unrecognized artifact types were left untouched.`);
